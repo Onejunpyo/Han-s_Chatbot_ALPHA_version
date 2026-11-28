@@ -99,6 +99,10 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .content { flex: 1; min-width: 0; padding-top: 4px; }
   .content > * + * { margin-top: 12px; }
+  /* 답이 한 번에 툭 나타나지 않고 부드럽게 떠오르도록 */
+  .msg.bot .content > .md, .msg.bot .content > .sugg { animation: rise .32s ease both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .msg.bot .content > .md, .msg.bot .content > .sugg { animation: none; } }
   .md p { margin: 0 0 10px; }
   .md p:last-child { margin-bottom: 0; }
   .md h3, .md h4 { margin: 14px 0 6px; font-size: 16px; font-weight: 600; }
@@ -627,6 +631,128 @@
   }
   const loc = () => t("locale");
   const isKo = () => settings.lang === "ko";
+  /* =================================================================
+     말투: 합니다체 → 해요체 (사람과 대화하는 느낌)
+     "계산했습니다" → "계산했어요", "말씀해 주십시오" → "말씀해 주세요"
+     ================================================================= */
+  const HG = 0xAC00, HZ_JUNG = ["ㅏ","ㅐ","ㅑ","ㅒ","ㅓ","ㅔ","ㅕ","ㅖ","ㅗ","ㅘ","ㅙ","ㅚ","ㅛ","ㅜ","ㅝ","ㅞ","ㅟ","ㅠ","ㅡ","ㅢ","ㅣ"];
+  const isHangul = ch => { const c = ch && ch.charCodeAt(0); return c >= HG && c <= 0xD7A3; };
+  const jungOf = ch => HZ_JUNG[Math.floor((ch.charCodeAt(0) - HG) % 588 / 28)];
+  const jongOf = ch => (ch.charCodeAt(0) - HG) % 28;
+  const mk = (ch, jung, jong) => { const cho = Math.floor((ch.charCodeAt(0) - HG) / 588); return String.fromCharCode(HG + cho * 588 + HZ_JUNG.indexOf(jung) * 28 + jong); };
+  const bright = j => j === "ㅏ" || j === "ㅗ" || j === "ㅑ" || j === "ㅘ";
+  // 받침 없는 동사 어간의 마지막 글자 + 아/어 (줄임까지)
+  function openStem(stem) {
+    const last = stem.slice(-1), head = stem.slice(0, -1), j = jungOf(last);
+    if (last === "하") return head + "해";
+    if (last === "되") return head + "돼";
+    if (last === "르" && head) {   // 르 불규칙: 다르→달라, 고르→골라, 누르→눌러 (따르·치르는 예외)
+      if (/(따|치)$/.test(head)) return head + (head.endsWith("따") ? "라" : "러");
+      const p = head.slice(-1);
+      return head.slice(0, -1) + mk(p, jungOf(p), 8) + (bright(jungOf(p)) ? "라" : "러");
+    }
+    switch (j) {
+      case "ㅏ": case "ㅐ": case "ㅓ": case "ㅔ": case "ㅕ": case "ㅖ": case "ㅑ": case "ㅒ": case "ㅘ": case "ㅝ": case "ㅙ": case "ㅞ": return stem;
+      case "ㅗ": return head + mk(last, "ㅘ", 0);
+      case "ㅜ": return head + mk(last, "ㅝ", 0);
+      case "ㅣ": return head + mk(last, "ㅕ", 0);
+      case "ㅚ": return head + mk(last, "ㅙ", 0);
+      case "ㅡ": { const p = head.slice(-1); return head + mk(last, p && isHangul(p) && bright(jungOf(p)) ? "ㅏ" : "ㅓ", 0); }
+      default: return stem + "어";   // ㅟ, ㅢ, ㅠ, ㅛ: 바뀌어, 띄어
+    }
+  }
+  // ㄹ이 빠진 꼴로 쓰는 동사: 만듭니다(만들다) → 만들어요
+  const L_STEMS = { "만드": "만들어", "드": "들어", "아": "알아", "노": "놀아", "부": "불어", "여": "열어", "사": "살아", "기": "길어", "머": "멀어", "다": "달아" };
+  const L_WORDS = /(만드|줄어드|들어드|알아드|빠져드|흔드|떠드|만드)$/;
+  function verbHaeyo(stemWithB) {   // stemWithB: 'ㅂ'받침이 붙은 마지막 글자까지 (예: 합, 됩, 줍, 만듭)
+    const last = stemWithB.slice(-1), head = stemWithB.slice(0, -1);
+    const open = head + mk(last, jungOf(last), 0);      // 받침 ㅂ을 뗀 어간
+    if (/(만드|줄어드|흔드|떠드|빠져드|들어드)$/.test(open)) return open.slice(0, -1) + mk(open.slice(-1), "ㅡ", 8) + "어요";
+    if (open === "드" || /\s드$/.test(open)) return open.slice(0, -1) + "들어요";
+    const L1 = { "아": "알아요", "여": "열어요", "푸": "풀어요", "노": "놀아요", "부": "불어요", "끄": "끌어요", "미": "밀어요", "기": "길어요" };
+    if (L1[open]) return L1[open];
+    return openStem(open) + "요";
+  }
+  // 받침 있는 어간 + 습니다 → 아요/어요 (불규칙 포함)
+  const B_IRREG = /(쉽|어렵|가깝|무겁|가볍|반갑|고맙|즐겁|아름답|더럽|귀엽|두렵|새롭|날카롭|부드럽|자연스럽|어지럽|지겹|뜨겁|차갑|맵|덥|춥|눕|돕|굽)$/;
+  function closedHaeyo(stem) {
+    const last = stem.slice(-1), head = stem.slice(0, -1);
+    if (last === "겠" && !/알겠$/.test(stem)) {   // 하겠습니다 → 할게요, 보여 드리겠습니다 → 보여 드릴게요
+      const p = head.slice(-1);
+      if (p && isHangul(p)) return head.slice(0, -1) + (jongOf(p) === 0 ? mk(p, jungOf(p), 8) + "게요" : jongOf(p) === 8 ? p + "게요" : p + "을게요");
+      return stem + "어요";
+    }
+    if (jongOf(last) === 20 || last === "없") return stem + "어요";   // 했·있·왔·났·알겠처럼 받침 ㅆ, 그리고 없
+    if (B_IRREG.test(stem)) {
+      if (/(돕|곱)$/.test(stem)) return head + mk(last, jungOf(last), 0) + "와요";
+      return head + mk(last, jungOf(last), 0) + "워요";
+    }
+    if (/(알아듣|듣|걷|묻|싣|깨닫)$/.test(stem) && !/(얻|믿|닫|받|쏟|뜯)$/.test(stem)) return head + mk(last, jungOf(last), 8) + (bright(jungOf(last)) ? "아요" : "어요");
+    if (last === "낫") return head + "나아요";
+    if (last === "좋") return head + "좋아요";
+    if (last === "놓") return head + "놓아요";
+    return stem + (bright(jungOf(last)) ? "아요" : "어요");
+  }
+  // 끝소리에 맞는 조사: 0 → "으로", 1 → "로", x² → "으로"
+  function endSound(w) {   // 0: 받침 없음, 1: 받침, 2: ㄹ 받침
+    const ch = String(w || "").replace(/[\s`*)\]]+$/, "").slice(-1);
+    if (isHangul(ch)) { const j = jongOf(ch); return j === 0 ? 0 : j === 8 ? 2 : 1; }
+    if (/[178]/.test(ch)) return 2;
+    if (/[036²³]/.test(ch)) return 1;
+    if (/[lL]/.test(ch)) return 2;
+    if (/[mnrMNR]/.test(ch)) return 1;
+    return 0;
+  }
+  const roJ = w => (endSound(w) === 1 ? "으로" : "로");
+  const iraJ = w => (endSound(w) === 0 ? "라서" : "이라서");
+  function toHaeyo(text) {
+    if (!text || !/습니다|니다|십시오|습니까|니까/.test(text)) return text;
+    // 코드(` `) 부분은 그대로 둡니다
+    let prevTail = "";
+    return String(text).split(/(\u2063[^\u2063]*\u2063|```[\s\S]*?```|`[^`]*`|^>.*$)/m).map((part, i) => {
+      if (i % 2) { prevTail = part.replace(/[`\u2063\s]+$/, "").slice(-1); return part; }
+      return part
+        .replace(/([가-힣]*)십시오/g, (_, w) => {
+          if (w.endsWith("으")) return w + "세요";
+          return w + "세요";
+        })
+        .replace(/([가-힣]+)습니까/g, (_, w) => w + "나요")
+        .replace(/([가-힣]+?)습니다/g, (_, w) => closedHaeyo(w))
+        .replace(/겁니다/g, "거예요")
+        .replace(/(?<![가-힣])(쓰|줄|보|높|붙|쌓|섞|놓|먹|덮|숙|속|녹|끓|깎)입니다/g, "$1여요")
+        .replace(/(출렁|움직|기울|반짝|흔들|끄덕|망설|글썽)입니다/g, "$1여요")
+        .replace(/입니다/g, (m, off, str) => {
+          let k = off - 1;
+          for (;;) {
+            while (k >= 0 && /[*_"'”’」』\]\s]/.test(str[k])) k--;
+            if (k >= 0 && str[k] === ")") { const o = str.lastIndexOf("(", k); if (o > 0) { k = o - 1; continue; } }
+            break;
+          }
+          const p = k >= 0 ? str[k] : prevTail;
+          return isHangul(p) ? (jongOf(p) ? "이에요" : "예요") : /[013678lmnrLMNR²³%]/.test(p || "") ? "이에요" : /[2459a-zA-Z]/.test(p || "") ? "예요" : "이에요";
+        })
+        .replace(/아닙니다/g, "아니에요")
+        .replace(/([가-힣]+)니다/g, (m, w) => {
+          const last = w.slice(-1);
+          if (!isHangul(last) || jongOf(last) !== 17) return m;   // 받침 ㅂ이 아니면 그대로
+          return verbHaeyo(w);
+        })
+        .replace(/할\s*수\s*있어요\?/g, "할 수 있나요?");
+    }).join("");
+  }
+
+  // 화면 글자(한국어)도 해요체로: 버튼, 안내, 설정 문구
+  (function softenKo(o) {
+    Object.keys(o).forEach(k => {
+      const v = o[k];
+      if (typeof v === "string") o[k] = toHaeyo(v);
+      else if (typeof v === "function") o[k] = (...a) => { const r = v(...a); return typeof r === "string" ? toHaeyo(r) : r; };
+      else if (Array.isArray(v) && v.every(x => typeof x === "string")) o[k] = v.map(toHaeyo);
+    });
+  })(I18N.ko);
+  // 같은 말을 되풀이하지 않도록 여러 표현 가운데 하나를 고릅니다
+  const pick = a => (Array.isArray(a) ? a[Math.floor(Math.random() * a.length)] : a);
+  const Q = s => "\u2063" + s + "\u2063";   // 파일·웹에서 가져온 원문: 말투를 바꾸지 않습니다
 
   // 설정 창에 Cloudflare 관리 화면 주소(dash.cloudflare.com)를 잘못 넣었으면 무시하고 코드에 적힌 주소를 씁니다
   const workerUrl = () => { const u = (settings.workerUrl || "").trim(); return (u && !/dash\.cloudflare\.com/i.test(u) ? u : CONFIG.WORKER_URL || "").trim().replace(/\/+$/, ""); };
@@ -1917,7 +2043,7 @@
     return null;
   }
   function systemPrompt(c) {
-    const lang = isKo() ? "Korean. Use the polite '~입니다/~합니다' style." : "English.";
+    const lang = isKo() ? "Korean. Speak in the friendly polite '~해요' style (해요체), warm and conversational like a kind tutor chatting with a student; never use the stiff '~습니다/~십시오' style. React briefly to results (e.g. '와, 거의 딱 맞네요!'), use the user's name now and then if you know it, and usually end with a short follow-up question suggesting a next step." : "English. Be warm and conversational like a kind tutor: react briefly to results, use the user's name now and then if you know it, and usually end with a short follow-up question suggesting a next step.";
     const lines = [
       "You are 'Data Helper' (데이터 도우미), a chatbot made as an assignment for the Data Processing course at the Department of Naval Architecture and Ocean Engineering, Dong-A University. You run linear regression, nonlinear regression and artificial neural networks through conversation, and you can read files the user attaches (PDF, Word, Excel, CSV, text, images).",
       `Reply language: ${lang} Always answer in this language, whatever language the tool results, attached files or earlier messages are in.`,
@@ -1982,8 +2108,8 @@
         const saved = { role: "assistant", content: msg.content || null };
         if (calls.length) saved.tool_calls = calls;
         c.llm.push(saved);
-        if (msg.content) bot.addText(msg.content);
-        else if (msg.refusal) bot.addText(msg.refusal);
+        if (msg.content) bot.addText(msg.content, false, true);
+        else if (msg.refusal) bot.addText(msg.refusal, false, true);
         if (!calls.length) {
           if (!msg.content && !msg.refusal) throw new Error(t("aiEmpty", choice.finish_reason || "empty"));
           return;
@@ -2107,10 +2233,15 @@
       scNNHead: (p, i) => `**${i}. ${presetLabel(p)}** — ${R.ko.scNNWhy[p] || ""}`,
       scNNLine: o => `→ ${o.total}문제 중 **${o.correct}문제**를 맞혔습니다.${o.correct < o.total ? " 다시 학습하면 결과가 달라질 수 있습니다." : ""}`,
       scDone: w => `예제를 모두 실행했습니다.${w.nn ? " 마지막으로 학습한 XOR 신경망이 남아 있어서 `1 0 넣으면?`처럼 바로 물어볼 수 있습니다." : " `x가 10일 때 예측해줘`처럼 이어서 물어볼 수 있습니다."} \`노션에 저장해줘\`라고 하면 이 예제 결과를 모두 함께 저장합니다.`,
-      stop: "알겠습니다. 필요하실 때 언제든 다시 말씀해 주십시오.",
-      other: "좋습니다. 이런 것들을 해 볼 수 있습니다. 아래 버튼을 눌러 보십시오.",
-      wait: "네, 천천히 하십시오. 준비되시면 말씀해 주십시오.",
-      laugh: "즐거우시다니 다행입니다 😄 이어서 무엇을 해 볼까요?",
+      hard: ["처음엔 누구나 어려워요. 괜찮아요! 😊 하나씩 같이 해 봐요. 예제를 직접 돌려 보면 훨씬 쉽게 이해돼요.", "어렵게 느껴질 수 있어요. 천천히 해도 돼요! 궁금한 개념을 물어보시면 쉽게 풀어서 설명해 드릴게요."],
+      tired: ["많이 힘드셨나 봐요. 잠깐 쉬었다 해도 괜찮아요 ☕ 준비되면 제가 빠르게 도와드릴게요.", "수고가 많으시네요. 계산은 제가 대신할 테니 너무 무리하지 마세요 🙂"],
+      bored: ["심심할 땐 무작위 데이터로 회귀 맞히기 놀이 어때요? 진짜 식을 제가 숨겨 둘게요 😄", "그럼 재미있는 걸 해 봐요! 아래 버튼 중 하나 골라 보세요."],
+      fun: ["재밌다니 다행이에요! 😊 다음엔 뭘 해 볼까요?", "저도 함께 해서 즐거워요!"],
+      love: ["앗, 고마워요 😊 저도 함께 공부해서 즐거워요!", "헤헤, 저도 좋아요! 계속 같이 해 봐요 😊"],
+      stop: ["알겠어요. 필요하면 언제든 다시 불러 주세요.", "네, 여기까지 할게요. 또 봐요 🙂"],
+      other: ["좋아요! 이런 것들은 어때요? 아래 버튼을 눌러 보세요.", "그럼 이번엔 다른 걸 해 봐요. 이 중에서 골라 보실래요?"],
+      wait: ["네, 천천히 하세요. 기다릴게요 🙂", "그럼요, 준비되면 말씀해 주세요."],
+      laugh: ["ㅎㅎ 즐거우시다니 저도 좋아요 😄 이어서 뭘 해 볼까요?", "재밌으셨다니 다행이에요 😄", "저도 덩달아 신나요! 다음엔 뭘 해 볼까요?"],
       hmm: "천천히 생각하셔도 됩니다. 어디서 시작할지 모르겠다면 아래 버튼 중 하나를 눌러 보십시오.",
       dunno: "괜찮습니다. 처음이라면 **예제 전부 보여줘**로 회귀와 신경망이 어떻게 동작하는지 한 번에 보시는 것을 추천합니다. 아래 버튼 중 하나를 골라 보십시오.",
       newChatOk: "새 대화를 엽니다. 지금 대화는 왼쪽 목록에 그대로 남아 있고, 지우려면 목록에서 🗑 버튼을 누르시면 됩니다.",
@@ -2118,48 +2249,48 @@
       xyNames: (a, b) => `**${josa(a, "을", "를").replace(/(을|를)$/, "**$1")} x, **${josa(b, "을", "를").replace(/(을|를)$/, "**$1")} y로 보고 계산했습니다.`,
       randData: (eq, n) => `연습용 데이터 **${n}개**를 무작위로 만들었습니다. 실제로는 \`${eq}\`에 잡음을 조금 섞은 데이터입니다. 회귀 분석이 이 식을 얼마나 비슷하게 찾아내는지 보십시오.`,
       nnFollow: o => `바꾼 설정으로 **${josa(o.data, "을", "를").replace(/(을|를)$/, "**$1")} 다시 학습했습니다.`,
-      training: "학습하고 있습니다…", nnFail: e => `학습하지 못했습니다: ${e}`,
+      training: ["학습하고 있어요… 잠시만요!", "열심히 배우는 중이에요… 🧠", "가중치를 고치는 중이에요…"], nnFail: e => `학습하지 못했습니다: ${e}`,
       nnDone: o => `**${o.data}** 데이터로 인공신경망을 학습했습니다.\n\n- 구조: ${o.architecture}\n- ${o.epochs.toLocaleString("ko-KR")}번 반복, 최종 오차 ${fmt(o.final_loss)}\n- **${o.total}문제 중 ${o.correct}문제**를 맞혔습니다.`,
       nnDiverged: "⚠️ 오차가 너무 커져서 학습이 멈췄습니다. `학습률 0.05로 다시 학습해줘`처럼 학습률을 낮춰 보십시오.",
       nnXor: "은닉층이 없으면 XOR은 직선 하나로 나눌 수 없어서 모두 맞힐 수 없습니다. `은닉층 1개로 다시 학습해줘`라고 해 보십시오.",
       nnNotAll: "아직 다 맞히지 못했습니다. `10000번 학습해줘`나 `뉴런 8개로 다시 해줘`처럼 말씀해 보십시오.",
-      nnTry: ex => `새 입력을 넣어 보려면 \`${ex} 넣으면?\`처럼 말씀해 주십시오.`,
+      nnTry: [ex => `새 입력도 넣어 볼까요? \`${ex} 넣으면?\`처럼 물어보시면 돼요.`, ex => `\`${ex} 넣으면?\`처럼 새 입력을 넣어 보시겠어요?`],
       nnCount: k => `이 신경망은 입력이 ${k}개입니다. 숫자를 ${k}개씩 알려 주십시오.`,
-      nnPred: (ps, bin) => ps.map(p => `- 입력 **${p.input.join(", ")}** → 예측 **${p.prediction.map(v => fmt(v, 5)).join(", ")}**${bin ? ` (${p.prediction[0] >= 0.5 ? 1 : 0}로 판정)` : ""}`).join("\n") + (bin ? "\n\n0.5보다 크면 1, 작으면 0으로 판정합니다." : ""),
-      regPred: (o, out) => `**${o.selected_model}** 회귀식 \`${o.equation}\`으로 예측했습니다.\n\n${o.predictions.map(p => `- x = ${p.x} → ŷ = **${fmt(p.y, 6)}**`).join("\n")}` + (out ? "\n\n⚠️ 입력한 데이터 범위를 벗어난 값은 예측이 크게 틀릴 수 있습니다." : ""),
+      nnPred: (ps, bin) => ps.map(p => `- 입력 **${p.input.join(", ")}** → 예측 **${p.prediction.map(v => fmt(v, 5)).join(", ")}**${bin ? ` (${p.prediction[0] >= 0.5 ? "1로" : "0으로"} 판정)` : ""}`).join("\n") + (bin ? "\n\n0.5보다 크면 1, 작으면 0으로 판정합니다." : ""),
+      regPred: (o, out) => `**${o.selected_model}** 회귀식 \`${o.equation}\`${roJ(o.equation)} 예측했습니다.\n\n${o.predictions.map(p => `- x = ${p.x} → ŷ = **${fmt(p.y, 6)}**`).join("\n")}` + (out ? "\n\n⚠️ 입력한 데이터 범위를 벗어난 값은 예측이 크게 틀릴 수 있습니다." : ""),
       regAsk: "어떤 데이터로 회귀 분석을 할까요? 이렇게 알려 주십시오.\n\n- `x: 1, 2, 3, 4, 5  y: 2.1, 3.9, 8.2, 15.8, 24.6`\n- 또는 한 줄에 `x y` 한 쌍씩\n```\n1 2.1\n2 3.9\n3 8.2\n```\n- 📎 버튼으로 CSV나 엑셀 파일을 올려도 됩니다.",
       nnGot: "입력과 정답 데이터를 받았습니다. 신경망으로 학습할까요? `이 데이터로 신경망 학습해줘`라고 말씀해 주십시오.",
       notUnderstood: g => `죄송합니다. 말씀을 정확히 이해하지 못했습니다.`,
-      didYouMean: g => `무슨 뜻인지 정확히 알아듣지 못했습니다. 혹시 아래 중 하나를 원하셨나요? 다른 말로 다시 말씀해 주셔도 됩니다.${g ? "" : "\n\n💡 OpenAI를 연결하면 더 자유롭게 대화할 수 있습니다."}`,
-      kbFooter: "아래 버튼으로 직접 해 보거나, 관련 개념을 이어서 볼 수 있습니다.",
+      didYouMean: [g => `음… 제가 잘 못 알아들었어요 😅 혹시 이런 걸 원하셨어요? 편하게 다른 말로 말씀해 주셔도 돼요.${g ? "" : "\n\n💡 OpenAI를 연결하면 더 자유롭게 이야기할 수 있어요."}`, g => `앗, 무슨 뜻인지 정확히 모르겠어요. 아래 중에 원하시는 게 있나요?${g ? "" : "\n\n💡 OpenAI를 연결하면 더 자유롭게 이야기할 수 있어요."}`],
+      kbFooter: ["직접 해 보고 싶으면 아래 버튼을 눌러 보세요!", "궁금한 게 더 있으면 아래 관련 개념도 눌러 보세요.", "말로만 들으면 헷갈리죠? 아래 버튼으로 직접 해 보면 금방 와닿을 거예요."],
       explainChip: x => `${x} 설명해줘`, searchChip: x => `인터넷에서 ${x} 검색해줘`,
-      thanks: "도움이 되었다니 다행입니다. 더 궁금한 것이 있으면 언제든 말씀해 주십시오.",
-      bye: "수고하셨습니다! 대화 내용은 왼쪽 목록에 저장되어 있으니, 다음에 이어서 하실 수 있습니다.",
+      thanks: ["천만에요! 도움이 됐다니 저도 기뻐요 😊", "별말씀을요. 또 궁금한 게 생기면 언제든 물어봐 주세요.", "도움이 됐다니 다행이에요! 다음엔 뭘 해 볼까요?"],
+      bye: ["수고 많으셨어요! 대화는 왼쪽 목록에 남아 있으니 언제든 이어서 하세요 👋", "오늘도 고생하셨어요. 또 만나요! 👋", "잘 가요! 다음에 또 같이 분석해요 😊"],
       whoAmI: "저는 **데이터 도우미**입니다. 동아대학교 조선해양공학과 데이터처리개론 과제로 만든 챗봇으로, 회귀 분석과 인공신경망을 말로 실행하고, 파일을 분석하고, 개념을 설명해 드립니다.",
-      howAreYou: "저는 언제나 계산할 준비가 되어 있습니다! 오늘은 어떤 데이터를 살펴볼까요?",
-      praise: "감사합니다! 다음에도 도움이 되도록 하겠습니다.",
-      ack: "좋습니다. 다음으로 무엇을 할까요? 데이터를 주시거나, 궁금한 개념을 물어보셔도 됩니다.",
+      howAreYou: ["저는 늘 계산할 준비가 돼 있어요! 오늘은 어떤 데이터를 볼까요?", "덕분에 잘 지내요 😊 오늘은 뭘 분석해 볼까요?"],
+      praise: ["헤헤, 고마워요 😊", "칭찬해 주시니 힘이 나요!", "감사해요! 더 열심히 해 볼게요 💪"],
+      ack: ["좋아요! 다음엔 뭘 해 볼까요?", "네! 데이터를 주시거나 궁금한 걸 물어보세요.", "알겠어요. 이어서 해 볼 게 있으면 말씀해 주세요."],
       myName: n => n ? `**${n}**님이라고 기억하고 있습니다.` : "아직 이름을 모릅니다. `내 이름은 ○○야`라고 알려 주시면 기억하겠습니다.",
-      regAll: o => `**${o.points}개의 점**으로 다섯 가지 회귀 모델을 비교했습니다.\n\n가장 잘 맞는 모델은 **${o.best_by_adjusted_r2}**입니다. 식은 \`${o.equation}\`이고, R²가 ${fmt(o.r2)}라서 ${o.fit_quality}.`,
+      regAll: o => `**${o.points}개의 점**으로 다섯 가지 회귀 모델을 비교했습니다.\n\n가장 잘 맞는 모델은 **${o.best_by_adjusted_r2}**입니다. 식은 \`${o.equation}\`이고, R²가 ${fmt(o.r2)}${iraJ(fmt(o.r2))} ${o.fit_quality}.`,
       regOne: o => `**${o.selected_model} 회귀** 결과입니다.\n\n- 식: \`${o.equation}\`\n- R²: ${fmt(o.r2)} → ${o.fit_quality}\n- RMSE(평균적으로 빗나간 정도): ${fmt(o.rmse)}`,
       regPredLine: p => `- x = ${p.x}일 때 예측값 **${fmt(p.y, 6)}**`,
       regNext: "`x가 10일 때 예측해줘`, `2차 다항식으로 해줘`, `노션에 저장해줘`처럼 이어서 말씀하실 수 있습니다.",
       fileSum: fs => `파일 ${fs.length}개를 받았습니다.\n\n${fs.map(f => `- **${f.name}** — ${fileMeta(f)}`).join("\n")}`,
       fileData: d => `숫자 열(${d.all.map(k => "`" + k + "`").join(", ")})을 찾았습니다. 첫 두 열(\`${d.cols[0]}\` → x, \`${d.cols[1]}\` → y, ${d.x.length}쌍)을 회귀 데이터로 준비했습니다. "가장 잘 맞는 모델 찾아줘"라고 말씀해 주십시오.`,
-      fileOverview: (n, s) => `**${n}** 미리 보기입니다.` + (s.keywords.length ? `\n\n자주 나오는 단어: ${s.keywords.map(k => "`" + k + "`").join(", ")}` : "") + (s.summary.length ? `\n\n**핵심 문장**\n${s.summary.slice(0, 3).map(x => "- " + plainMd(x)).join("\n")}` : ""),
+      fileOverview: (n, s) => `**${n}** 미리 보기입니다.` + (s.keywords.length ? `\n\n자주 나오는 단어: ${s.keywords.map(k => "`" + k + "`").join(", ")}` : "") + (s.summary.length ? `\n\n**핵심 문장**\n${s.summary.slice(0, 3).map(x => "- " + Q(plainMd(x))).join("\n")}` : ""),
       fileAsk: "이제 파일에 대해 물어보십시오. 예: `이 파일 요약해줘`, `결론이 뭐야?`, `○○은 어떻게 변해?`",
       fileAskTable: "이 표에 대해 물어보십시오. 예: `평균이 얼마야?`, `최댓값 알려줘`, `가장 잘 맞는 모델 찾아줘`",
-      sumAns: (n, s) => s.table ? R.ko.statAns(n, s.table.cols, s.table.corr) : `**${n}**을(를) 분석했습니다.` + (s.keywords.length ? ` 자주 나오는 단어는 ${s.keywords.slice(0, 5).map(k => "`" + k + "`").join(", ")}입니다.` : "") + (s.summary.length ? `\n\n**핵심 문장**\n${s.summary.map(x => "- " + plainMd(x)).join("\n")}` : ""),
+      sumAns: (n, s) => s.table ? R.ko.statAns(n, s.table.cols, s.table.corr) : `**${n}**을(를) 분석했습니다.` + (s.keywords.length ? ` 자주 나오는 단어는 ${s.keywords.slice(0, 5).map(k => "`" + k + "`").join(", ")}입니다.` : "") + (s.summary.length ? `\n\n**핵심 문장**\n${s.summary.map(x => "- " + Q(plainMd(x))).join("\n")}` : ""),
       statAns: (n, cols, corr) => `**${n}**의 통계입니다.\n\n${cols.map(c => `- **${c.name}** (${c.n}개): 평균 ${fmt(c.mean)}, 표준편차 ${fmt(c.sd)}, 최소 ${fmt(c.min)}, 최대 ${fmt(c.max)}, 합계 ${fmt(c.sum)}`).join("\n")}` + (corr ? `\n\n${corr.a}와(과) ${corr.b}의 상관계수는 **r = ${fmt(corr.r)}**로, ${Math.abs(corr.r) >= 0.7 ? "강한" : Math.abs(corr.r) >= 0.4 ? "어느 정도의" : "약한"} ${corr.r >= 0 ? "양의" : "음의"} 관계입니다.` : ""),
-      qaAnswer: (best, src, more) => `파일에서 질문과 가장 관련 있는 내용을 찾았습니다.\n\n> ${best}\n\n출처: **${src}**` + (more.length ? `\n\n**관련된 다른 부분**\n${more.map(m => `- ${m.snip} (${m.src})`).join("\n")}` : ""),
+      qaAnswer: (best, src, more) => `파일에서 질문과 가장 관련 있는 내용을 찾았습니다.\n\n> ${Q(best)}\n\n출처: **${src}**` + (more.length ? `\n\n**관련된 다른 부분**\n${more.map(m => `- ${Q(m.snip)} (${m.src})`).join("\n")}` : ""),
       qaNone: kw => `파일에서 질문과 관련된 내용을 찾지 못했습니다. 파일에 나오는 단어를 넣어 다시 물어봐 주십시오.` + (kw.length ? `\n\n자주 나오는 단어: ${kw.map(k => "`" + k + "`").join(", ")}` : ""),
       webAns: (r, q) => r.provider === "openai"
-        ? `${r.answer}${r.sources.length ? `\n\n**출처**\n${r.sources.slice(0, 5).map(x => `- [${plainMd(x.title || hostOf(x.url))}](${safeUrl(x.url)})`).join("\n")}` : ""}`
-        : `**${plainMd(r.sources[0].title)}** (위키백과)\n\n${plainMd(r.answer)}\n\n**관련 문서**\n${r.sources.slice(0, 5).map(x => `- [${plainMd(x.title)}](${safeUrl(x.url)})`).join("\n")}`,
+        ? `${Q(r.answer)}${r.sources.length ? `\n\n**출처**\n${r.sources.slice(0, 5).map(x => `- [${plainMd(x.title || hostOf(x.url))}](${safeUrl(x.url)})`).join("\n")}` : ""}`
+        : `**${plainMd(r.sources[0].title)}** (위키백과)\n\n${Q(plainMd(r.answer))}\n\n**관련 문서**\n${r.sources.slice(0, 5).map(x => `- [${plainMd(x.title)}](${safeUrl(x.url)})`).join("\n")}`,
       webNone: q => `"${q}"에 대한 검색 결과를 찾지 못했습니다. 다른 말로 다시 검색해 보십시오.`,
       webFail: e => `인터넷 검색을 하지 못했습니다: ${e}`,
       webWikiHint: "지금은 **위키백과**에서만 찾았습니다. 중계 서버(worker.js 새 버전)를 연결하면 인터넷 전체를 검색합니다.",
-      webAnsWeb: (ans, src, list) => `${ans ? `${ans}${src ? `\n\n출처: ${src}` : ""}\n\n` : ""}**검색 결과**\n${list}`,
+      webAnsWeb: (ans, src, list) => `${ans ? `${Q(ans)}${src ? `\n\n출처: ${Q(src)}` : ""}\n\n` : ""}**검색 결과**\n${Q(list)}`,
       webAIHint: "기본 모드에서는 검색 결과 중 질문과 가장 관련 있는 문장을 찾아 보여 드립니다. OpenAI를 연결하면 여러 결과를 종합해서 답합니다.",
       webFromFile: "첨부한 파일에서는 관련 내용을 찾지 못해 인터넷에서 찾아보았습니다.",
       qaAIHint: "기본 모드에서는 파일 속 관련 문장을 찾아서 보여 드립니다. 내용을 이해해 자연스러운 문장으로 답하게 하려면 설정에서 **OpenAI**를 연결해 주십시오.",
@@ -2224,10 +2355,15 @@
       scNNHead: (p, i) => `**${i}. ${presetLabel(p)}** — ${R.en.scNNWhy[p] || ""}`,
       scNNLine: o => `→ Got **${o.correct} of ${o.total}** right.${o.correct < o.total ? " Training again may give a different result." : ""}`,
       scDone: w => `All samples are done.${w.nn ? " The XOR network trained last is still loaded, so you can ask `what about 1 0?` right away." : " You can follow up with `predict when x is 10`."} Say \`save the result to notion\` to save all of these results together.`,
-      stop: "Okay. Just say the word whenever you need me again.",
-      other: "Sure. Here are some things we can try; tap a button below.",
-      wait: "Sure, take your time. Let me know when you're ready.",
-      laugh: "Glad you're enjoying it 😄 What shall we try next?",
+      hard: ["Everyone finds this hard at first. It's okay! 😊 Let's take it one step at a time; running an example helps a lot.", "It can feel tricky. No rush! Ask me about any idea and I'll explain it simply."],
+      tired: ["Sounds like a long day. Take a break ☕ I'll be quick when you're ready.", "You're working hard. Let me do the number crunching; don't push yourself too much 🙂"],
+      bored: ["Bored? Let's play a guessing game: I hide a real equation in random data and see if regression finds it 😄", "Let's do something fun! Pick one below."],
+      fun: ["Glad it's fun! 😊 What next?", "I'm enjoying it too!"],
+      love: ["Aw, thanks 😊 I enjoy studying with you too!", "Hehe, same here! Let's keep going 😊"],
+      stop: ["Okay. Call me anytime you need me.", "Sure, let's stop here. See you 🙂"],
+      other: ["Sure! How about one of these?", "Let's try something different. Pick one below?"],
+      wait: ["Sure, take your time 🙂", "Of course, let me know when you're ready."],
+      laugh: ["Haha, glad you're enjoying it 😄 What next?", "Glad that was fun 😄", "That makes me happy too! What shall we try next?"],
       hmm: "Take your time. If you're not sure where to start, tap one of the buttons below.",
       dunno: "No problem. If you're new, I recommend **show me all the samples** to see regression and neural networks in action all at once. Pick one of the buttons below.",
       newChatOk: "Opening a new chat. This one stays in the list on the left; to delete it, use its 🗑 button there.",
@@ -2235,27 +2371,27 @@
       xyNames: (a, b) => `Treated **${a}** as x and **${b}** as y.`,
       randData: (eq, n) => `Made **${n}** random practice points. Under the hood they follow \`${eq}\` plus a little noise. See how closely regression recovers that equation.`,
       nnFollow: o => `Retrained **${o.data}** with the new settings.`,
-      training: "Training…", nnFail: e => `Couldn't train: ${e}`,
+      training: ["Training… one moment!", "Learning hard… 🧠", "Adjusting the weights…"], nnFail: e => `Couldn't train: ${e}`,
       nnDone: o => `Trained a neural network on **${o.data}**.\n\n- Structure: ${o.architecture}\n- ${o.epochs.toLocaleString("en-US")} epochs, final loss ${fmt(o.final_loss)}\n- Got **${o.correct} of ${o.total}** right.`,
       nnDiverged: "⚠️ Training stopped because the loss grew too large. Try a lower learning rate, e.g. `train again with learning rate 0.05`.",
       nnXor: "Without a hidden layer, XOR can't be split by a single straight line, so it can't get every case right. Try `train XOR with 1 hidden layer`.",
       nnNotAll: "It hasn't got everything right yet. Try `train for 10000 epochs` or `use 8 neurons`.",
-      nnTry: ex => `To try a new input, say something like \`what about ${ex}?\``,
+      nnTry: [ex => `Want to try a new input? Ask something like \`what about ${ex}?\``, ex => `How about a new input, e.g. \`what about ${ex}?\``],
       nnCount: k => `This network takes ${k} input(s). Please give the numbers in groups of ${k}.`,
       nnPred: (ps, bin) => ps.map(p => `- Input **${p.input.join(", ")}** → prediction **${p.prediction.map(v => fmt(v, 5)).join(", ")}**${bin ? ` (classified as ${p.prediction[0] >= 0.5 ? 1 : 0})` : ""}`).join("\n") + (bin ? "\n\nAbove 0.5 counts as 1, below as 0." : ""),
       regPred: (o, out) => `Predicted with the **${o.selected_model}** equation \`${o.equation}\`.\n\n${o.predictions.map(p => `- x = ${p.x} → ŷ = **${fmt(p.y, 6)}**`).join("\n")}` + (out ? "\n\n⚠️ Values outside the range of your data can be badly off." : ""),
       regAsk: "What data should I use? Give it to me like this:\n\n- `x: 1, 2, 3, 4, 5  y: 2.1, 3.9, 8.2, 15.8, 24.6`\n- or one `x y` pair per line\n```\n1 2.1\n2 3.9\n3 8.2\n```\n- Or upload a CSV or Excel file with the 📎 button.",
       nnGot: "I received input and target data. Should I train a neural network on it? Say `train a neural network on this data`.",
       notUnderstood: g => `Sorry, I didn't quite understand.`,
-      didYouMean: g => `I'm not sure what you meant. Did you want one of these? You can also say it in other words.${g ? "" : "\n\n💡 Connect OpenAI to chat even more freely."}`,
-      kbFooter: "Use the buttons below to try it yourself or read about related ideas.",
+      didYouMean: [g => `Hmm, I didn't quite catch that 😅 Did you mean one of these? Feel free to say it another way.${g ? "" : "\n\n💡 Connect OpenAI to chat even more freely."}`, g => `Sorry, I'm not sure what you meant. Is it one of these?${g ? "" : "\n\n💡 Connect OpenAI to chat even more freely."}`],
+      kbFooter: ["Want to try it? Tap a button below!", "Curious about more? Tap a related idea below.", "It clicks faster when you try it: use a button below."],
       explainChip: x => `explain ${x}`, searchChip: x => `search the web for ${x}`,
-      thanks: "Glad it helped. Ask me anything else anytime.",
-      bye: "Good work! This chat is saved in the list on the left, so you can pick it up later.",
+      thanks: ["You're welcome! Glad I could help 😊", "Anytime. Ask me whenever something comes up.", "Happy to help! What shall we try next?"],
+      bye: ["Great work! This chat stays in the list on the left, so pick it up anytime 👋", "Nice work today. See you next time! 👋", "Bye! Let's analyze something together again soon 😊"],
       whoAmI: "I'm **Data Helper**, a chatbot made for the Data Processing course at Dong-A University's Naval Architecture and Ocean Engineering department. I run regression and neural networks from plain language, analyze files and explain concepts.",
-      howAreYou: "Always ready to crunch numbers! What data shall we look at today?",
-      praise: "Thank you! I'll keep trying to help.",
-      ack: "Great. What next? Give me some data or ask about any idea you're curious about.",
+      howAreYou: ["Always ready to crunch numbers! What shall we look at today?", "Doing great, thanks 😊 What shall we analyze today?"],
+      praise: ["Aw, thanks 😊", "That makes my day!", "Thank you! I'll keep it up 💪"],
+      ack: ["Great! What's next?", "Okay! Give me some data or ask me anything.", "Got it. Let me know what you'd like to do next."],
       myName: n => n ? `I remember you as **${n}**.` : "I don't know your name yet. Tell me `my name is …` and I'll remember it.",
       regAll: o => `Compared five regression models on **${o.points} points**.\n\nThe best fit is **${o.best_by_adjusted_r2}**: \`${o.equation}\`. With R² = ${fmt(o.r2)}, it ${o.fit_quality}.`,
       regOne: o => `**${o.selected_model} regression** results:\n\n- Equation: \`${o.equation}\`\n- R²: ${fmt(o.r2)} → ${o.fit_quality}\n- RMSE (average miss): ${fmt(o.rmse)}`,
@@ -2271,7 +2407,7 @@
       qaAnswer: (best, src, more) => `Here's the part of the file most related to your question:\n\n> ${best}\n\nSource: **${src}**` + (more.length ? `\n\n**Other related parts**\n${more.map(m => `- ${m.snip} (${m.src})`).join("\n")}` : ""),
       qaNone: kw => `I couldn't find anything related in the file. Try asking with words that appear in it.` + (kw.length ? `\n\nFrequent words: ${kw.map(k => "`" + k + "`").join(", ")}` : ""),
       webAns: (r, q) => r.provider === "openai"
-        ? `${r.answer}${r.sources.length ? `\n\n**Sources**\n${r.sources.slice(0, 5).map(x => `- [${plainMd(x.title || hostOf(x.url))}](${safeUrl(x.url)})`).join("\n")}` : ""}`
+        ? `${Q(r.answer)}${r.sources.length ? `\n\n**Sources**\n${r.sources.slice(0, 5).map(x => `- [${plainMd(x.title || hostOf(x.url))}](${safeUrl(x.url)})`).join("\n")}` : ""}`
         : `**${plainMd(r.sources[0].title)}** (Wikipedia)\n\n${plainMd(r.answer)}\n\n**Related articles**\n${r.sources.slice(0, 5).map(x => `- [${plainMd(x.title)}](${safeUrl(x.url)})`).join("\n")}`,
       webNone: q => `I couldn't find any results for "${q}". Try different words.`,
       webFail: e => `I couldn't search the internet: ${e}`,
@@ -2307,7 +2443,7 @@
 | Notion | \`find neural network in notion\`, \`read the notion neural network page\`, \`save the result to notion\` |`
     }
   };
-  const r_ = (k, ...a) => { const v = R[settings.lang][k]; return typeof v === "function" ? v(...a) : v; };
+  const r_ = (k, ...a) => { const v = pick(R[settings.lang][k]); return typeof v === "function" ? v(...a) : v; };
 
   /* =================================================================
      11-2. 인터넷 없이 말 알아듣기 (기본 모드)
@@ -2762,9 +2898,14 @@
     if (/내\s*이름(이|은)?\s*(뭐|무엇|기억)|what('s|\s+is)\s+my\s+name|do\s+you\s+know\s+my\s+name/i.test(s)) return r_("myName", name);
     if (/(너|넌|당신)\s*(는|은)?\s*(누구|뭐|무엇)|너의?\s*이름|네\s*이름|정체가|자기\s*소개|who\s+are\s+you|what\s+are\s+you|your\s+name|introduce\s+yourself/i.test(s)) return r_("whoAmI");
     if (/고마워|고맙|감사(해|합니다|요)|땡큐|ㄱㅅ|thank|\bthx\b|\bty\b/i.test(s)) return r_("thanks");
-    if (/잘\s*가|안녕히|바이바이|^바이|잘\s*있어|수고(했|하셨|해)|다음에\s*(봐|만나)|잘\s*자|\bbye\b|see\s+you|good\s*night/i.test(s)) return r_("bye");
+    if (/^(ㅂㅂ|ㅃㅃ|ㅂ2|빠이|빠빠|bb|cya|later)[!.~ ]*$|잘\s*가|안녕히|바이바이|^바이|잘\s*있어|수고(했|하셨|해)|다음에\s*(봐|만나)|잘\s*자|\bbye\b|see\s+you|good\s*night/i.test(s)) return r_("bye");
     if (/잘\s*지내|기분\s*(이)?\s*어때|어떻게\s*지내|how\s+are\s+you|how's\s+it\s+going|what'?s\s+up/i.test(s)) return r_("howAreYou");
     if (/^(응|어|네|넵|예|ㅇㅇ|ㅇㅋ|오케이|알겠어|알겠습니다|알았어|그래|좋아|ok|okay|yes|yep|sure|got\s+it|alright)[!.~ ]*$/i.test(s)) return r_("ack");
+    if (/^(너무\s*|진짜\s*|좀\s*|완전\s*)?(어려워(요)?|어렵다|어렵네(요)?|모르겠어\s*너무|이해가?\s*안\s*(돼|가)(요)?|하나도\s*모르겠어|too\s+hard|so\s+hard|(this|it)(\s+is|'s)\s+(so\s+|too\s+|really\s+)?(hard|difficult|confusing)|i\s+don'?t\s+get\s+it|confusing)[.!~ ㅠㅜ]*$/i.test(s)) return r_("hard");
+    if (/^(너무\s*|진짜\s*|좀\s*|완전\s*)?(힘들어(요)?|힘들다|피곤해(요)?|피곤하다|지쳤어(요)?|졸려(요)?|과제\s*(가\s*)?(너무\s*)?많아(요)?|스트레스\s*(받아|쌓여)?|i(\s+a|')?m\s+(so\s+|really\s+)?(tired|exhausted|stressed)|so\s+tired)[.!~ ㅠㅜ]*$/i.test(s)) return r_("tired");
+    if (/^(너무\s*|진짜\s*)?(심심해(요)?|심심하다|지루해(요)?|i(\s+a|')?m\s+(so\s+|really\s+)?bored|bored|boring)[.!~ ㅠㅜ]*$/i.test(s)) return r_("bored");
+    if (/^(오\s*|와\s*|진짜\s*|완전\s*)?(재밌다|재밌어(요)?|재미있(다|어요?|네요?)|신기하다|신기해(요)?|흥미롭(다|네요?)|this\s+is\s+fun|fun|interesting|so\s+cool)[!.~ ]*$/i.test(s)) return r_("fun");
+    if (/^(사랑해(요)?|좋아해(요)?|너\s*좋아|최애|love\s+you|i\s+like\s+you)[!.~ ♥❤️]*$/i.test(s)) return r_("love");
     if (/^(그만(\s*(해|할래|하자|둬))?|됐어(요)?|됐다|필요\s*없어|괜찮아(요)?|아니(야|요)?|아냐|취소|stop|never\s*mind|nevermind|enough|forget\s+it|no\s+thanks|cancel)[.!~ ]*$/i.test(s)) return r_("stop");
     if (/^(다른\s*(거|것|걸)\s*(해\s*보자|하자|해\s*볼래|할래|해\s*줘|보여\s*줘|없어|뭐\s*있어)?|또\s*(뭐|뭘)\s*(할\s*수\s*있어|해\s*볼까|있어)|다음엔?\s*뭐\s*(해|하지|할까)|something\s+else|what\s+else(\s+can\s+you\s+do)?|let'?s\s+try\s+something\s+else|another\s+one)[?.!~ ]*$/i.test(s)) return r_("other");
     if (/^(잠깐(만)?(요)?|잠시만(요)?|기다려(\s*봐)?|wait|hold\s+on|one\s+(sec|second|moment)|just\s+a\s+(sec|second|moment))[.!~ ]*$/i.test(s)) return r_("wait");
@@ -3256,6 +3397,7 @@
   async function ruleTurn(c, raw, bot, files = []) {
     let tx = raw.trim();
     const say = s => bot.addText(s);
+    const sayReg = (o, pre = "") => { say(pre + regSay(o)); if (!o.error) bot.addChips(regFollow(o).chips); };
     const cx = { conv: c, bot };
     const name = memoryName();
     let m;
@@ -3299,7 +3441,8 @@
     if (/^(안녕(?!히)|안뇽|하이(?:요|루|용)?(?![가-힣])|하잉|ㅎㅇ|헬로(?:우)?(?![가-힣])|반가|반갑|처음\s*뵙|nice\s+to\s+meet|pleased\s+to\s+meet|good\s+to\s+(see|meet)|좋은\s*(아침|오후|저녁|하루)|여보세요|hello|hi\b|hiya|hey\b|howdy|yo\b|greetings|good\s+(morning|afternoon|evening))/i.test(tx) && tx.length < 24) return say(r_("greet", name));
     const chat = smallTalk(tx, name, !!c.ctx.last);
     if (!chat && /^(뭐부터|무엇부터|어디서부터|어떻게\s*시작|처음(인데|이라|이야|이에요|입니다|이에요)|처음\s*써|시작은\s*어떻게|시작하는\s*(법|방법)|입문|초보(인데|예요|야)?|where\s+(do|should)\s+i\s+start|how\s+do\s+i\s+(start|begin)|get(ting)?\s+started|i'?m\s+new|first\s+time)/i.test(tx.trim()) && tx.length < 40) { say(r_("dunno")); bot.addChips(startChips()); return; }
-    if (chat) { say(chat); if (/^(다른|또\s*(뭐|뭘)|다음엔?|something|what\s+else|let'?s\s+try|another|ㅋ|ㅎ|하하|허허|크크|키키|음|흠|으음|글쎄|어\.|몰라|모르|잘\s*모르|뭘\s*해야|뭐\s*(하지|해야|할까)|lol|haha|hehe|lmao|hmm|um|uh|well|idk|i\s+don|no\s+idea|not\s+sure|what\s+should)/i.test(tx.trim())) bot.addChips(startChips()); return; }
+    if (chat && /심심|지루|bored|boring/i.test(tx)) { say(chat); bot.addChips(isKo() ? ["랜덤 데이터로 회귀 해봐", "예제 전부 보여줘", "XOR 학습해줘"] : ["try regression on random data", "show me all the samples", "train XOR"]); return; }
+    if (chat) { say(chat); if (/(어려|모르겠|이해가?\s*안|힘들|피곤|지쳤|졸려|과제|스트레스|심심|지루|hard|get\s+it|confusing|tired|exhausted|stressed|bored|boring)/i.test(tx) || /^(다른|또\s*(뭐|뭘)|다음엔?|something|what\s+else|let'?s\s+try|another|ㅋ|ㅎ|하하|허허|크크|키키|음|흠|으음|글쎄|어\.|몰라|모르|잘\s*모르|뭘\s*해야|뭐\s*(하지|해야|할까)|lol|haha|hehe|lmao|hmm|um|uh|well|idk|i\s+don|no\s+idea|not\s+sure|what\s+should)/i.test(tx.trim())) bot.addChips(startChips()); return; }
     if (/뭐\s*물어|물어\s*볼\s*수|어떤\s*말|예시\s*(보여|알려)|사용\s*예|tutorial|examples?\s+of\s+commands|what\s+should\s+i\s+(say|ask|type)|도와\s*줘|명령어|사용\s*방법|할\s*줄\s*아|뭐\s*(할|해\s*줄)\s*수|어떻게\s*(사용|하면)|도움말|사용법|뭘\s*할\s*수|무엇을\s*할\s*수|어떻게\s*써|기능|\bhelp\b|what\s+can\s+you\s+do|how\s+(do\s+i|to)\s+use/i.test(tx)) return say(r_("help"));
 
     /* --- 자주 묻는 질문 (비교·방법·이유) · FAQ --- */
@@ -3325,7 +3468,7 @@
         if (res.error) return say(r_("readFail", res.error));
         if (res.numeric_columns && c.ctx.dataset) {
           const model = detectModel(tx);
-          if (model || /회귀|분석|그래프|regress|analy|chart|plot|fit/i.test(tx)) return say(regSay(toolRegression({ model: model || "all", degree: detectDegree(tx) }, cx)));
+          if (model || /회귀|분석|그래프|regress|analy|chart|plot|fit/i.test(tx)) return sayReg(toolRegression({ model: model || "all", degree: detectDegree(tx) }, cx));
           return say(r_("csvLoaded", res.path, Object.keys(res.numeric_columns)));
         }
         return say(r_("fileShown", res.path, res.truncated, res.content.slice(0, 3000)));
@@ -3381,7 +3524,7 @@
     if (RANDOM_RE.test(tx) && !getXY(tx) && !/신경망|neural/i.test(tx) && /회귀|분석|데이터|해|돌려|만들|그려|맞춰|시연|보여|fit|regress|data|try|run|make|generate|analy|plot|show/i.test(tx)) {
       const dm = detectModel(tx), g = randomData(dm);
       say(r_("randData", g.eq, g.x.length));
-      return say(regSay(toolRegression({ x: g.x, y: g.y, model: dm || "all", degree: detectDegree(wordNumbers(tx)) }, cx)));
+      return sayReg(toolRegression({ x: g.x, y: g.y, model: dm || "all", degree: detectDegree(wordNumbers(tx)) }, cx));
     }
     if (kbHit.length) return kbAnswer(kbHit, bot);
     /* --- 비슷한 말 · 오타를 챗봇이 아는 말로 바꾸기 / Synonyms and typos --- */
@@ -3417,12 +3560,18 @@
       const o = toolTrainNN(args, cx);
       bot.popText();
       if (o.error) return say(r_("nnFail", o.error));
-      let s = (sameData && (nnFollow || nnParamAsk) ? r_("nnFollow", o) + "\n\n" : "") + r_("nnDone", o);
+      const done = r_("nnDone", o);
+      let s = sameData && (nnFollow || nnParamAsk) ? r_("nnFollow", o) + "\n\n" + done.split("\n\n").slice(1).join("\n\n") : done;
       if (o.diverged) s += "\n\n" + r_("nnDiverged");
       else if (o.correct < o.total && o.preset === "xor" && o.hidden_layers === 0) s += "\n\n" + r_("nnXor");
       else if (o.correct < o.total) s += "\n\n" + r_("nnNotAll");
       else s += "\n\n" + r_("nnTry", o.results[0].input.map(v => fmt(v)).join(" "));
-      return say(s);
+      const ko = KO_(), ok = !o.diverged && o.correct === o.total;
+      const re = react(ko, o.diverged ? (ko ? ["앗, 학습이 엇나갔어요 😥"] : ["Oops, training went off the rails 😥"]) : ok ? (ko ? ["다 맞혔어요! 🎉", "완벽하게 배웠어요 👏", "전부 정답이에요!"] : ["Got them all right! 🎉", "Learned it perfectly 👏", "Every answer is correct!"]) : (ko ? ["아직 몇 개는 헷갈려하네요 🤔", "조금 아쉬운 결과예요."] : ["It's still mixing a few up 🤔", "Not quite there yet."]));
+      say(re + "\n\n" + s);
+      const ex = o.results[0].input.map(v => fmt(v)).join(" ");
+      bot.addChips(ok ? (ko ? [`${ex} 넣으면?`, "몇 개 맞췄어?", "은닉층 없이 다시 학습해줘"] : [`what about ${ex}?`, "how many did it get right?", "train again without a hidden layer"]) : (ko ? ["더 오래 학습해", "뉴런 늘려줘", "은닉층 1개로 다시 학습해줘"] : ["train longer", "use more neurons", "retrain with 1 hidden layer"]));
+      return;
     }
 
     /* --- 예측 · Prediction --- */
@@ -3442,7 +3591,10 @@
         const o = toolRegression({ model: detectModel(tx) || last.model, degree: detectDegree(tx) || last.degree, predict_x: ns }, cx);
         if (o.error) return say(o.error);
         const xs = c.ctx.dataset.x;
-        return say(r_("regPred", o, ns.some(v => v < Math.min(...xs) || v > Math.max(...xs))));
+        say(r_("regPred", o, ns.some(v => v < Math.min(...xs) || v > Math.max(...xs))));
+        const nx = Math.round(Math.max(...ns) * 2) || 20;
+        bot.addChips(KO_() ? [`x가 ${nx}일 때 예측해줘`, "식이 뭐야?", "잘 맞아?"] : [`predict when x is ${nx}`, "what is the equation?", "does it fit well?"]);
+        return;
       }
     }
 
@@ -3454,7 +3606,7 @@
       const px = xy && !parseXY(tx) ? undefined : (tx.match(/(?:예측|일\s*때)[^0-9-]*([-\d.,\s]*\d)/) || tx.match(/x\s*=\s*(-?\d+(?:\.\d+)?)\s*(?:일\s*때|에서)?\s*(?:을|를|의)?\s*(?:값\s*)?예측/i) || tx.match(/(?:predict(?:ion)?(?:\s+(?:at|for|when))?|when\s+x\s*(?:is|=)|at\s+x\s*=|for\s+x\s*=)\s*([-\d.,\s]*\d)/i) || [])[1];
       const o = toolRegression(Object.assign({ model: model || "all", degree: detectDegree(wordNumbers(tx)), predict_x: px ? nums(px) : [] }, xy ? { x: xy.x, y: xy.y } : {}), cx);
       if (xy) c.ctx.names = xy.names || null;
-      return say((xy && xy.names && !o.error ? r_("xyNames", xy.names.x, xy.names.y) + "\n\n" : "") + regSay(o));
+      return sayReg(o, xy && xy.names && !o.error ? r_("xyNames", xy.names.x, xy.names.y) + "\n\n" : "");
     }
     if (nnData) return say(r_("nnGot"));
 
@@ -3487,12 +3639,36 @@
     }
     return r_("webAns", r, q) + (r.provider === "openai" ? "" : "\n\n" + r_("webWikiHint"));
   }
+  function callName(ko) {   // 가끔 이름을 불러 줍니다
+    const n = memoryName();
+    return n && Math.random() < 0.35 ? (ko ? `${n}님, ` : `${n}, `) : "";
+  }
+  function react(ko, lines) {
+    const c = callName(ko), l = pick(lines);
+    return c ? c + (ko ? l : l.charAt(0).toLowerCase() + l.slice(1)) : l;
+  }
+  function regReact(o) {
+    if (o.error || !isFinite(o.r2)) return "";
+    const ko = KO_(), r = o.r2;
+    return react(ko, ko
+      ? r >= 0.99 ? ["와, 거의 딱 맞네요! 😊", "점들이 식 위에 거의 그대로 올라가 있어요!", "아주 깔끔하게 맞아요 👍"] : r >= 0.9 ? ["꽤 잘 맞아요.", "나쁘지 않은데요? 🙂"] : r >= 0.7 ? ["대략적인 흐름은 잡았어요.", "흐름은 비슷하게 따라가요."] : ["음, 이 식으로는 잘 안 맞네요 🤔", "아쉽게도 잘 맞지는 않아요."]
+      : r >= 0.99 ? ["Wow, that's almost a perfect fit! 😊", "The points sit right on the line!", "A really clean fit 👍"] : r >= 0.9 ? ["That fits pretty well.", "A solid fit 🙂"] : r >= 0.7 ? ["It catches the rough trend.", "A so-so fit."] : ["Hmm, this equation doesn't fit well 🤔", "Not a great fit, unfortunately."]);
+  }
+  function regFollow(o) {
+    const ko = KO_(), poor = isFinite(o.r2) && o.r2 < 0.8, linear = /선형|Linear/.test(o.selected_model || "");
+    if (poor && linear) return { q: ko ? "직선으로는 부족해 보여요. 곡선으로 바꿔 볼까요?" : "A straight line looks too simple here. Shall we try a curve?", chips: ko ? ["곡선으로 바꿔봐", "가장 잘 맞는 모델 찾아줘"] : ["try a curve instead", "find the best model"] };
+    if (poor) return { q: ko ? "다른 모델과도 비교해 볼까요?" : "Shall we compare it with other models?", chips: ko ? ["가장 잘 맞는 모델 찾아줘", "선형회귀로 해줘"] : ["find the best model", "do linear regression"] };
+    return { q: pick(ko ? ["x가 10일 때 값도 계산해 볼까요?", "다른 x 값에서도 예측해 볼까요?", "이어서 뭘 해 볼까요?"] : ["Shall I work out y at x = 10 too?", "Want to predict at another x?", "What shall we do next?"]),
+             chips: ko ? ["x가 10일 때 예측해줘", o.comparison ? "왜 그 모델이 제일 좋아?" : "가장 잘 맞는 모델 찾아줘", "노션에 저장해줘"] : ["predict when x is 10", o.comparison ? "why is that model the best?" : "find the best model", "save the result to notion"] };
+  }
   function regSay(o) {
     if (o.error) return o.error;
     let s = o.comparison ? r_("regAll", o) : r_("regOne", o);
+    const re = regReact(o);
+    if (re) s = re + "\n\n" + s;
     if (o.curve_only) s = r_("regCurve") + "\n\n" + s;
     if (o.predictions) s += "\n\n" + o.predictions.map(p => r_("regPredLine", p)).join("\n");
-    return s + "\n\n" + r_("regNext");
+    return s + "\n\n" + regFollow(o).q;
   }
   function transcript(c) {
     return `${t("repTranscript", c.title)}\n\n` + c.messages.slice(-12).map(m => `**${m.role === "user" ? t("me") : t("bot")}**: ${m.blocks.filter(b => b.t === "text").map(b => b.v).join(" ").slice(0, 600)}`).join("\n\n");
@@ -3639,7 +3815,12 @@
     const put = (b, el) => { msg.blocks.push(b); content.insertBefore(el, typing); scrollDown(); return el; };
     return {
       msg,
-      addText(v, err) { const b = { t: "text", v: String(v), err: !!err }; put(b, blockEl(b)); },
+      addText(v, err, raw) {
+        let s = String(v);
+        if (!raw && settings.lang === "ko") s = toHaeyo(s);
+        s = s.replace(/\u2063/g, "");
+        const b = { t: "text", v: s, err: !!err }; put(b, blockEl(b));
+      },
       popText() { const i = msg.blocks.map(b => b.t).lastIndexOf("text"); if (i >= 0) { msg.blocks.splice(i, 1); const els = content.querySelectorAll(".md"); if (els.length) els[els.length - 1].remove(); } },
       addCard(spec) { const b = { t: "card", v: spec }; put(b, blockEl(b)); },
       addChips(list) { if (list && list.length) { const b = { t: "chips", v: list }; put(b, blockEl(b)); } },
@@ -3691,6 +3872,7 @@
     const bot = startBot(c);
     scrollDown();
     try {
+      if (!useAI()) await sleep(220 + Math.random() * 380);   // 바로 튀어나오지 않고, 생각하는 듯 잠깐 쉬었다가 답합니다
       const sl = !files.length && sampleListIntent(text);
       const sc = !files.length && !sl && showcaseIntent(text);
       const meta = !files.length && !sc && metaCommand(text);
