@@ -169,6 +169,9 @@
   .btn { border: 1px solid var(--line); background: var(--bg); border-radius: 18px; padding: 6px 16px; font-size: 14px; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
   .btn:disabled { opacity: .5; cursor: default; }
+  .sugg { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sugg button { border: 1px solid var(--line); background: var(--bg); color: var(--accent); border-radius: 16px; padding: 6px 14px; font-size: 14px; text-align: left; }
+  .sugg button:hover { background: var(--surface); }
   .kw { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 6px; }
   .kw .k { font-size: 12px; color: var(--muted); margin-right: 2px; }
   .tag { background: var(--surface); border-radius: 12px; padding: 2px 10px; font-size: 13px; }
@@ -401,7 +404,7 @@
       chips: [
         ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 가장 잘 맞는 회귀 모델을 찾아줘", "이 데이터에 가장 잘 맞는 회귀 모델 찾기"],
         ["XOR 문제를 인공신경망으로 학습해줘", "XOR 문제를 인공신경망으로 학습하기"],
-        ["깃허브 파일 목록 보여줘", "GitHub 저장소의 파일 살펴보기"],
+        ["지금까지 쓴 예제 전부 보여줘", "선형·비선형 회귀와 인공신경망 예제 한 번에 보기"],
         ["노션에서 인공신경망 페이지 찾아줘", "Notion에서 과제 페이지 찾기"]
       ],
       sIntro: "OpenAI·Notion·GitHub는 중계 서버(Cloudflare Worker)를 통해 연결합니다. API 키와 토큰은 중계 서버에만 저장되고 이 화면에는 저장되지 않습니다.",
@@ -510,7 +513,7 @@
       chips: [
         ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 find the best regression model", "Find the regression model that fits this data best"],
         ["Train a neural network on the XOR problem", "Solve the XOR problem with a neural network"],
-        ["List the files in my GitHub repository", "Browse the files in your GitHub repository"],
+        ["Show me all the samples you have used so far", "See every linear, nonlinear and neural network sample at once"],
         ["Find the neural network page in Notion", "Find your assignment page in Notion"]
       ],
       sIntro: "OpenAI, Notion and GitHub are reached through a relay server (Cloudflare Worker). API keys and tokens are stored only on the relay server, never on this page.",
@@ -796,6 +799,10 @@
     temp: { label: () => t("pTemp"), inputs: [[0], [10], [20], [30], [40]], outputs: [[32], [50], [68], [86], [104]] },
     curve: { label: () => t("pCurve"), inputs: [[-2], [-1.5], [-1], [-0.5], [0], [0.5], [1], [1.5], [2]], outputs: [[4], [2.25], [1], [0.25], [0], [0.25], [1], [2.25], [4]] }
   };
+
+  // 예제 한 번에 보기에 쓰는 표본 데이터
+  const SAMPLE_REG = { x: [1, 2, 3, 4, 5, 6, 7, 8], y: [2.1, 3.9, 8.2, 15.8, 24.6, 37.1, 49.5, 64.9] };
+  const SAMPLE_NN = ["and", "or", "temp", "curve", "xor"];   // XOR을 마지막에 두어 이어서 예측할 수 있게
 
   const outAct = m => (m.binaryOut ? ACT.sigmoid : IDENT);
   function nnNormIn(m, x) {
@@ -1582,7 +1589,7 @@
       decl: { description: "Run regression on x, y data. Charts and tables are shown on screen automatically. model 'all' compares linear, polynomial, exponential, logarithmic and power models and picks the one with the highest adjusted R². Numbers found in attached files can be passed as x and y.",
         parameters: OBJ({
           x: NUMS("x values. Omit to reuse the last data in this chat."), y: NUMS("y values (same count as x)"),
-          model: S("string", "linear, poly (polynomial), exp (exponential), log (logarithmic), power, or all (compare every model)", { enum: ["linear", "poly", "exp", "log", "power", "all"] }),
+          model: S("string", "linear, poly (polynomial), exp (exponential), log (logarithmic), power, all (compare every model), or nonlinear (best curved model)", { enum: ["linear", "poly", "exp", "log", "power", "all", "nonlinear"] }),
           degree: S("integer", "Polynomial degree (2-6, default 2)"),
           predict_x: NUMS("New x values to predict") }) },
       run: (a, cx) => toolRegression(a, cx)
@@ -1686,13 +1693,15 @@
     if (x.length !== y.length) return { error: t("tXYCount", x.length, y.length) };
     if (x.length < 2) return { error: t("tNeed2") };
     const degree = Math.max(2, Math.min(6, Math.round(a.degree || 2)));
-    const model = REG[a.model] ? a.model : "all";
+    const model = REG[a.model] ? a.model : a.model === "nonlinear" ? "nonlinear" : "all";
     const { res, best } = regAll(x, y, degree);
-    const sel = model === "all" ? (best || "linear") : model;
+    const bestCurve = REG_ORDER.filter(k => k !== "linear" && !res[k].error && isFinite(res[k].adj)).sort((p, q) => res[q].adj - res[p].adj)[0];
+    const sel = model === "all" ? (best || "linear") : model === "nonlinear" ? (bestCurve || best || "linear") : model;
     const predict = toNums(a.predict_x).filter(v => isFinite(v));
     c.ctx.dataset = { x, y };
     c.ctx.last = { kind: "reg", model: sel, degree };
-    cx.bot.addCard({ type: "reg", x, y, sel, degree, showAll: model === "all", predict });
+    c.ctx.lastReg = { model: sel, degree };
+    cx.bot.addCard({ type: "reg", x, y, sel, degree, showAll: model === "all" || model === "nonlinear", predict });
     const r = res[sel];
     c.ctx.report = regReport(x, y, res, sel, degree, model === "all", predict);
     return {
@@ -1702,6 +1711,7 @@
       predictions: !r.error && predict.length ? predict.map(px => ({ x: px, y: round(r.f(px), 6) })) : undefined,
       comparison: model === "all" ? REG_ORDER.map(k => res[k].error ? { model: res[k].name, error: res[k].error } : { model: res[k].name, equation: res[k].eq, r2: round(res[k].r2), adjusted_r2: round(res[k].adj), rmse: round(res[k].rmse) }) : undefined,
       best_by_adjusted_r2: model === "all" && best ? regName(best, degree) : undefined,
+      curve_only: model === "nonlinear" || undefined,
       note: t("tShown")
     };
   }
@@ -2014,21 +2024,35 @@
     return null;
   }
   function detectModel(tx) {
-    if (/비교|가장\s*잘|어떤\s*(모델|선|식)|추천|모든|전부|다\s*해|compare|best|which\s+(model|one|curve)|recommend|all\s+models|every\s+model/i.test(tx)) return "all";
-    if (/다항|포물선|\d\s*차|polynomial|quadratic|cubic|parabola|degree/i.test(tx)) return "poly";
-    if (/지수|exponential/i.test(tx)) return "exp";
-    if (/거듭\s*제곱|멱|power/i.test(tx)) return "power";
-    if (/로그|logarithm|\blog\b/i.test(tx)) return "log";
-    if (/비선형|non-?\s*linear/i.test(tx)) return "all";
+    if (/비교|가장\s*잘|어떤\s*(모델|선|식)|추천|모든|전부|다\s*해|더\s*(잘|좋|나은)\s*(맞|모델|게|거|식|것)?|나은\s*(모델|게|거|식|것)|compare|best|which\s+(model|one|curve)|recommend|all\s+models|every\s+model|better\s+(model|fit|one)/i.test(tx)) return "all";
+    if (/(^|[^\d])1\s*차|일차|단순\s*(선형\s*)?회귀|first[-\s](order|degree)|\bols\b/i.test(tx)) return "linear";
+    if (/다항|포물선|\d\s*차|이차|삼차|사차|polynomial|quadratic|cubic|quartic|quintic|parabola|degree|(second|third|fourth|fifth|sixth)[-\s]order/i.test(tx)) return "poly";
+    if (/지수|기하\s*급수|e\s*의\s*거듭|exponential|e\^|exp\s*\(|growth\s+curve|exponential\s+decay/i.test(tx)) return "exp";
+    if (/거듭\s*제곱|멱|power|allometric/i.test(tx)) return "power";
+    if (/로그|자연\s*로그|\bln\b|logarithm|\blog\b|saturat/i.test(tx)) return "log";
+    if (/비선형|곡선\s*(으로|회귀|근사|맞|이|모델)?|휘어진|구부러진|non-?\s*linear|curvilinear|curve(d)?(\s+fit)?|\bcurvy\b/i.test(tx)) return "nonlinear";
     if (/선형|직선|\blinear\b|straight\s+line/i.test(tx)) return "linear";
     return null;
   }
+  const ORD = { 이: 2, 삼: 3, 사: 4, 오: 5, 육: 6, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, quadratic: 2, cubic: 3, quartic: 4, quintic: 5 };
   function detectDegree(tx) {
-    const m = tx.match(/(\d)\s*차/) || tx.match(/degree\s*(?:of\s*)?(\d)/i) || tx.match(/(\d)\s*(?:st|nd|rd|th)?[\s-]*degree/i);
+    const m = tx.match(/(\d)\s*차/) || tx.match(/degree\s*(?:of\s*)?(\d)/i) || tx.match(/(\d)\s*(?:st|nd|rd|th)?[\s-]*(?:degree|order)/i);
     if (m) return +m[1];
-    if (/cubic/i.test(tx)) return 3;
-    if (/quadratic/i.test(tx)) return 2;
+    const w = tx.match(/(이|삼|사|육)\s*차\s*(함수|식|회귀|다항|곡선|방정식|로|으로)?/) || tx.match(/\b(second|third|fourth|fifth|sixth)[-\s](order|degree)\b|\b(quadratic|cubic|quartic|quintic)\b/i);
+    if (w) return ORD[(w[1] || w[3] || "").toLowerCase()] || undefined;
     return undefined;
+  }
+  // 말로 쓴 숫자를 숫자로: "두 개" → 2, "만 번" → 10000, "two hidden layers" → 2
+  const KO_NUM = { 한: 1, 하나: 1, 두: 2, 둘: 2, 세: 3, 셋: 3, 네: 4, 넷: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
+  const EN_NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, sixteen: 16, twenty: 20, fifty: 50, hundred: 100 };
+  function wordNumbers(tx) {
+    return String(tx)
+      .replace(/(하나|둘|셋|넷|다섯|여섯|일곱|여덟|아홉|열|한|두|세|네)\s*(개|층|번|차|레이어|뉴런|가지|회)/g, (_, w, u) => KO_NUM[w] + u)
+      .replace(/(\d+)\s*만\s*(번|회|에포크)/g, (_, n, u) => n * 10000 + u).replace(/(^|[^\d])만\s*(번|회|에포크)/g, (_, p, u) => p + "10000" + u)
+      .replace(/(\d+)\s*천\s*(번|회|에포크)/g, (_, n, u) => n * 1000 + u).replace(/(^|[^\d])천\s*(번|회|에포크)/g, (_, p, u) => p + "1000" + u)
+      .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|twenty|fifty|hundred)\b/gi, w => EN_NUM[w.toLowerCase()])
+      .replace(/(\d+)\s+thousand/gi, (_, n) => n * 1000).replace(/\bthousand\b/gi, "1000")
+      .replace(/(\d+)\s*k\s+(epochs?|iterations?)/gi, (_, n, u) => n * 1000 + " " + u);
   }
   const stripOptions = tx => tx.replace(/\d\s*차|degree\s*(?:of\s*)?\d|\d\s*(?:st|nd|rd|th)?[\s-]*degree/gi, " ");
   const PRESET_TESTS = [
@@ -2067,6 +2091,23 @@
       notionFound: n => `Notion에서 ${n}개를 찾았습니다. "○○ 페이지 읽어줘"라고 말씀하시면 내용을 가져옵니다.`,
       notionNone: "검색 결과가 없습니다. 페이지가 Notion 통합에 연결되어 있는지 확인해 주십시오.",
       nnAsk: "어떤 데이터로 학습할까요? 예시를 고르거나 직접 알려 주십시오.\n\n- 예시: `XOR`, `AND`, `OR`, `섭씨 화씨`, `곡선`\n- 직접 입력: 한 줄에 `입력 -> 정답`\n```\n0 0 -> 0\n0 1 -> 1\n1 0 -> 1\n1 1 -> 0\n```",
+      scIntro: w => w.one ? `**${[w.lin && "선형 회귀", w.non && "비선형 회귀", w.nn && "인공신경망"].filter(Boolean).join(" · ")}** 대표 예제를 하나 실행합니다. 계산은 이 브라우저에서 바로 합니다.` : `지금까지 써 온 **${[w.lin && "선형 회귀", w.non && "비선형 회귀", w.nn && "인공신경망"].filter(Boolean).join(" · ")}** 예제를 한 번에 실행합니다. 모든 계산은 이 브라우저에서 바로 합니다.`,
+      scLin: `### ① 선형 회귀 예제\n\n데이터: x = ${SAMPLE_REG.x.join(", ")} / y = ${SAMPLE_REG.y.join(", ")}\n\n점들 사이를 가장 잘 지나는 **직선 하나**(y = a·x + b)를 찾습니다.`,
+      scNon: "### ② 비선형 회귀 예제\n\n같은 데이터에 **곡선 모델**(다항식, 지수, 로그, 거듭제곱)까지 맞춰 보고 직선과 비교합니다.",
+      scNonNote: o => { const lin = (o.comparison || [])[0] || {}; return `직선의 R²는 ${fmt(lin.r2)}, 가장 잘 맞는 **${o.best_by_adjusted_r2}**의 R²는 ${fmt(o.r2)}입니다. 이 데이터는 위로 휘어 있어서 곡선이 더 잘 맞습니다.`; },
+      scNN: w => w.one ? "### ③ 인공신경망 예제\n\n대표 예제인 XOR 문제를 학습합니다." : "### ③ 인공신경망 예제\n\n챗봇에 들어 있는 학습 데이터 다섯 가지를 차례로 학습합니다.",
+      scNNWhy: { and: "직선 하나로 나뉘는 문제", or: "직선 하나로 나뉘는 문제", temp: "숫자를 맞히는 회귀형 문제 (화씨 = 1.8 × 섭씨 + 32)", curve: "곡선을 흉내 내는 문제 (y = x²)", xor: "직선 하나로는 못 나눠서 은닉층이 꼭 필요한 문제" },
+      scNNHead: (p, i) => `**${i}. ${presetLabel(p)}** — ${R.ko.scNNWhy[p] || ""}`,
+      scNNLine: o => `→ ${o.total}문제 중 **${o.correct}문제**를 맞혔습니다.${o.correct < o.total ? " 다시 학습하면 결과가 달라질 수 있습니다." : ""}`,
+      scDone: w => `예제를 모두 실행했습니다.${w.nn ? " 마지막으로 학습한 XOR 신경망이 남아 있어서 `1 0 넣으면?`처럼 바로 물어볼 수 있습니다." : " `x가 10일 때 예측해줘`처럼 이어서 물어볼 수 있습니다."} \`노션에 저장해줘\`라고 하면 이 예제 결과를 모두 함께 저장합니다.`,
+      laugh: "즐거우시다니 다행입니다 😄 이어서 무엇을 해 볼까요?",
+      hmm: "천천히 생각하셔도 됩니다. 어디서 시작할지 모르겠다면 아래 버튼 중 하나를 눌러 보십시오.",
+      dunno: "괜찮습니다. 처음이라면 **예제 전부 보여줘**로 회귀와 신경망이 어떻게 동작하는지 한 번에 보시는 것을 추천합니다. 아래 버튼 중 하나를 골라 보십시오.",
+      newChatOk: "새 대화를 엽니다. 지금 대화는 왼쪽 목록에 그대로 남아 있고, 지우려면 목록에서 🗑 버튼을 누르시면 됩니다.",
+      regCurve: "곡선 모델(다항식, 지수, 로그, 거듭제곱) 가운데 수정 R²가 가장 높은 것을 골랐습니다.",
+      xyNames: (a, b) => `**${josa(a, "을", "를").replace(/(을|를)$/, "**$1")} x, **${josa(b, "을", "를").replace(/(을|를)$/, "**$1")} y로 보고 계산했습니다.`,
+      randData: (eq, n) => `연습용 데이터 **${n}개**를 무작위로 만들었습니다. 실제로는 \`${eq}\`에 잡음을 조금 섞은 데이터입니다. 회귀 분석이 이 식을 얼마나 비슷하게 찾아내는지 보십시오.`,
+      nnFollow: o => `바꾼 설정으로 **${josa(o.data, "을", "를").replace(/(을|를)$/, "**$1")} 다시 학습했습니다.`,
       training: "학습하고 있습니다…", nnFail: e => `학습하지 못했습니다: ${e}`,
       nnDone: o => `**${o.data}** 데이터로 인공신경망을 학습했습니다.\n\n- 구조: ${o.architecture}\n- ${o.epochs.toLocaleString("ko-KR")}번 반복, 최종 오차 ${fmt(o.final_loss)}\n- **${o.total}문제 중 ${o.correct}문제**를 맞혔습니다.`,
       nnDiverged: "⚠️ 오차가 너무 커져서 학습이 멈췄습니다. `학습률 0.05로 다시 학습해줘`처럼 학습률을 낮춰 보십시오.",
@@ -2078,7 +2119,17 @@
       regPred: (o, out) => `**${o.selected_model}** 회귀식 \`${o.equation}\`으로 예측했습니다.\n\n${o.predictions.map(p => `- x = ${p.x} → ŷ = **${fmt(p.y, 6)}**`).join("\n")}` + (out ? "\n\n⚠️ 입력한 데이터 범위를 벗어난 값은 예측이 크게 틀릴 수 있습니다." : ""),
       regAsk: "어떤 데이터로 회귀 분석을 할까요? 이렇게 알려 주십시오.\n\n- `x: 1, 2, 3, 4, 5  y: 2.1, 3.9, 8.2, 15.8, 24.6`\n- 또는 한 줄에 `x y` 한 쌍씩\n```\n1 2.1\n2 3.9\n3 8.2\n```\n- 📎 버튼으로 CSV나 엑셀 파일을 올려도 됩니다.",
       nnGot: "입력과 정답 데이터를 받았습니다. 신경망으로 학습할까요? `이 데이터로 신경망 학습해줘`라고 말씀해 주십시오.",
-      notUnderstood: g => `죄송합니다. 말씀을 정확히 이해하지 못했습니다.${g ? "" : " 지금은 **기본 모드**라 정해진 표현만 알아듣습니다. 설정에서 OpenAI를 연결하면 자유롭게 대화할 수 있습니다."}`,
+      notUnderstood: g => `죄송합니다. 말씀을 정확히 이해하지 못했습니다.`,
+      didYouMean: g => `무슨 뜻인지 정확히 알아듣지 못했습니다. 혹시 아래 중 하나를 원하셨나요? 다른 말로 다시 말씀해 주셔도 됩니다.${g ? "" : "\n\n💡 OpenAI를 연결하면 더 자유롭게 대화할 수 있습니다."}`,
+      kbFooter: "아래 버튼으로 직접 해 보거나, 관련 개념을 이어서 볼 수 있습니다.",
+      explainChip: x => `${x} 설명해줘`, searchChip: x => `인터넷에서 ${x} 검색해줘`,
+      thanks: "도움이 되었다니 다행입니다. 더 궁금한 것이 있으면 언제든 말씀해 주십시오.",
+      bye: "수고하셨습니다! 대화 내용은 왼쪽 목록에 저장되어 있으니, 다음에 이어서 하실 수 있습니다.",
+      whoAmI: "저는 **데이터 도우미**입니다. 동아대학교 조선해양공학과 데이터처리개론 과제로 만든 챗봇으로, 회귀 분석과 인공신경망을 말로 실행하고, 파일을 분석하고, 개념을 설명해 드립니다.",
+      howAreYou: "저는 언제나 계산할 준비가 되어 있습니다! 오늘은 어떤 데이터를 살펴볼까요?",
+      praise: "감사합니다! 다음에도 도움이 되도록 하겠습니다.",
+      ack: "좋습니다. 다음으로 무엇을 할까요? 데이터를 주시거나, 궁금한 개념을 물어보셔도 됩니다.",
+      myName: n => n ? `**${n}**님이라고 기억하고 있습니다.` : "아직 이름을 모릅니다. `내 이름은 ○○야`라고 알려 주시면 기억하겠습니다.",
       regAll: o => `**${o.points}개의 점**으로 다섯 가지 회귀 모델을 비교했습니다.\n\n가장 잘 맞는 모델은 **${o.best_by_adjusted_r2}**입니다. 식은 \`${o.equation}\`이고, R²가 ${fmt(o.r2)}라서 ${o.fit_quality}.`,
       regOne: o => `**${o.selected_model} 회귀** 결과입니다.\n\n- 식: \`${o.equation}\`\n- R²: ${fmt(o.r2)} → ${o.fit_quality}\n- RMSE(평균적으로 빗나간 정도): ${fmt(o.rmse)}`,
       regPredLine: p => `- x = ${p.x}일 때 예측값 **${fmt(p.y, 6)}**`,
@@ -2105,15 +2156,21 @@
       fileImage: "이미지는 **AI 모드**(OpenAI 연결)에서만 내용을 볼 수 있습니다.",
       fileScanned: "글자가 들어 있지 않은 PDF(스캔본)입니다. **AI 모드**에서는 페이지를 그림으로 읽을 수 있습니다.",
       fileNoIntent: "파일을 받았지만 무엇을 할지 이해하지 못했습니다. `요약해줘`, `○○이 뭐야?`처럼 물어보거나, 숫자 표라면 `가장 잘 맞는 모델 찾아줘`라고 말씀해 주십시오.",
-      help: `이런 말을 알아듣습니다. (English도 됩니다)
+      help: `이런 말을 알아듣습니다. 아래와 똑같이 말하지 않아도 되고, 비슷한 말이나 오타도 알아듣습니다. (English도 됩니다)
 
 | 하고 싶은 일 | 이렇게 말해 보십시오 |
 |---|---|
+| 예제 한 번에 보기 | \`예제 전부 보여줘\`, \`샘플 다 돌려줘\`, \`신경망 예제만 보여줘\` |
 | 회귀 모델 비교 | \`x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 가장 잘 맞는 모델 찾아줘\` |
 | 특정 모델 | \`선형회귀 해줘\`, \`3차 다항식으로 해줘\`, \`지수 회귀로 해줘\` |
 | 예측 | \`x가 10일 때 예측해줘\` |
 | 인공신경망 | \`XOR 학습해줘\`, \`은닉층 없이 XOR 학습해줘\`, \`섭씨 화씨 신경망\` |
 | 신경망 예측 | \`1 0 넣으면?\` |
+| 결과 묻기 | \`기울기가 얼마야?\`, \`몇 개 맞췄어?\`, \`왜 그 모델이 제일 좋아?\` |
+| 설정 바꿔 다시 | \`곡선으로 바꿔봐\`, \`학습률 0.1로 다시\`, \`뉴런 늘려줘\`, \`더 오래 학습해\` |
+| 비교·방법 질문 | \`회귀랑 신경망 중에 뭐가 좋아?\`, \`과적합 어떻게 막아?\`, \`에포크는 몇 번이 적당해?\` |
+| 연습 데이터 | \`랜덤 데이터로 회귀 해봐\` |
+| 개념 설명 | \`선형회귀가 뭐야?\`, \`학습률 설명해줘\`, \`과적합\` |
 | 파일 | 📎 버튼(또는 끌어다 놓기)으로 올린 뒤 \`요약해줘\`, \`결론이 뭐야?\`, \`평균이 얼마야?\` |
 | 기억 | \`내 이름은 준표야\`, \`기억해 줘: 다음 주 금요일 제출\`, \`뭘 기억하고 있어?\` |
 | 이전 대화 | \`지난번에 뭐 했지?\` |
@@ -2147,6 +2204,23 @@
       notionFound: n => `Found ${n} page(s) in Notion. Say "read the … page" and I'll fetch its content.`,
       notionNone: "No results. Make sure the page is connected to the Notion integration.",
       nnAsk: "What data should I train on? Pick an example or give me your own.\n\n- Examples: `XOR`, `AND`, `OR`, `celsius fahrenheit`, `curve`\n- Your own: one `input -> target` per line\n```\n0 0 -> 0\n0 1 -> 1\n1 0 -> 1\n1 1 -> 0\n```",
+      scIntro: w => w.one ? `Running one classic **${[w.lin && "linear regression", w.non && "nonlinear regression", w.nn && "neural network"].filter(Boolean).join(" · ")}** sample, computed right here in your browser.` : `Running every **${[w.lin && "linear regression", w.non && "nonlinear regression", w.nn && "neural network"].filter(Boolean).join(" · ")}** sample used so far, all at once. Everything is computed right here in your browser.`,
+      scLin: `### ① Linear regression sample\n\nData: x = ${SAMPLE_REG.x.join(", ")} / y = ${SAMPLE_REG.y.join(", ")}\n\nFinds the **one straight line** (y = a·x + b) that passes closest to the points.`,
+      scNon: "### ② Nonlinear regression sample\n\nFits **curved models** (polynomial, exponential, logarithmic, power) to the same data and compares them with the line.",
+      scNonNote: o => { const lin = (o.comparison || [])[0] || {}; return `The line has R² = ${fmt(lin.r2)}; the best model, **${o.best_by_adjusted_r2}**, has R² = ${fmt(o.r2)}. The data bends upward, so a curve fits better.`; },
+      scNN: w => w.one ? "### ③ Neural network sample\n\nTrains the classic XOR problem." : "### ③ Neural network samples\n\nTrains on each of the five built-in datasets in turn.",
+      scNNWhy: { and: "separable by a single straight line", or: "separable by a single straight line", temp: "a number-predicting (regression) task: F = 1.8 × C + 32", curve: "imitating a curve (y = x²)", xor: "not separable by one line, so it needs a hidden layer" },
+      scNNHead: (p, i) => `**${i}. ${presetLabel(p)}** — ${R.en.scNNWhy[p] || ""}`,
+      scNNLine: o => `→ Got **${o.correct} of ${o.total}** right.${o.correct < o.total ? " Training again may give a different result." : ""}`,
+      scDone: w => `All samples are done.${w.nn ? " The XOR network trained last is still loaded, so you can ask `what about 1 0?` right away." : " You can follow up with `predict when x is 10`."} Say \`save the result to notion\` to save all of these results together.`,
+      laugh: "Glad you're enjoying it 😄 What shall we try next?",
+      hmm: "Take your time. If you're not sure where to start, tap one of the buttons below.",
+      dunno: "No problem. If you're new, I recommend **show me all the samples** to see regression and neural networks in action all at once. Pick one of the buttons below.",
+      newChatOk: "Opening a new chat. This one stays in the list on the left; to delete it, use its 🗑 button there.",
+      regCurve: "Picked the curved model (polynomial, exponential, logarithmic or power) with the highest adjusted R².",
+      xyNames: (a, b) => `Treated **${a}** as x and **${b}** as y.`,
+      randData: (eq, n) => `Made **${n}** random practice points. Under the hood they follow \`${eq}\` plus a little noise. See how closely regression recovers that equation.`,
+      nnFollow: o => `Retrained **${o.data}** with the new settings.`,
       training: "Training…", nnFail: e => `Couldn't train: ${e}`,
       nnDone: o => `Trained a neural network on **${o.data}**.\n\n- Structure: ${o.architecture}\n- ${o.epochs.toLocaleString("en-US")} epochs, final loss ${fmt(o.final_loss)}\n- Got **${o.correct} of ${o.total}** right.`,
       nnDiverged: "⚠️ Training stopped because the loss grew too large. Try a lower learning rate, e.g. `train again with learning rate 0.05`.",
@@ -2158,7 +2232,17 @@
       regPred: (o, out) => `Predicted with the **${o.selected_model}** equation \`${o.equation}\`.\n\n${o.predictions.map(p => `- x = ${p.x} → ŷ = **${fmt(p.y, 6)}**`).join("\n")}` + (out ? "\n\n⚠️ Values outside the range of your data can be badly off." : ""),
       regAsk: "What data should I use? Give it to me like this:\n\n- `x: 1, 2, 3, 4, 5  y: 2.1, 3.9, 8.2, 15.8, 24.6`\n- or one `x y` pair per line\n```\n1 2.1\n2 3.9\n3 8.2\n```\n- Or upload a CSV or Excel file with the 📎 button.",
       nnGot: "I received input and target data. Should I train a neural network on it? Say `train a neural network on this data`.",
-      notUnderstood: g => `Sorry, I didn't quite understand.${g ? "" : " I'm in **basic mode** right now, so I only understand set phrases. Connect OpenAI in Settings to chat freely."}`,
+      notUnderstood: g => `Sorry, I didn't quite understand.`,
+      didYouMean: g => `I'm not sure what you meant. Did you want one of these? You can also say it in other words.${g ? "" : "\n\n💡 Connect OpenAI to chat even more freely."}`,
+      kbFooter: "Use the buttons below to try it yourself or read about related ideas.",
+      explainChip: x => `explain ${x}`, searchChip: x => `search the web for ${x}`,
+      thanks: "Glad it helped. Ask me anything else anytime.",
+      bye: "Good work! This chat is saved in the list on the left, so you can pick it up later.",
+      whoAmI: "I'm **Data Helper**, a chatbot made for the Data Processing course at Dong-A University's Naval Architecture and Ocean Engineering department. I run regression and neural networks from plain language, analyze files and explain concepts.",
+      howAreYou: "Always ready to crunch numbers! What data shall we look at today?",
+      praise: "Thank you! I'll keep trying to help.",
+      ack: "Great. What next? Give me some data or ask about any idea you're curious about.",
+      myName: n => n ? `I remember you as **${n}**.` : "I don't know your name yet. Tell me `my name is …` and I'll remember it.",
       regAll: o => `Compared five regression models on **${o.points} points**.\n\nThe best fit is **${o.best_by_adjusted_r2}**: \`${o.equation}\`. With R² = ${fmt(o.r2)}, it ${o.fit_quality}.`,
       regOne: o => `**${o.selected_model} regression** results:\n\n- Equation: \`${o.equation}\`\n- R²: ${fmt(o.r2)} → ${o.fit_quality}\n- RMSE (average miss): ${fmt(o.rmse)}`,
       regPredLine: p => `- At x = ${p.x}, prediction **${fmt(p.y, 6)}**`,
@@ -2185,15 +2269,21 @@
       fileImage: "I can only look at images in **AI mode** (with OpenAI connected).",
       fileScanned: "This PDF has no text (it may be a scan). In **AI mode** I can read its pages as images.",
       fileNoIntent: "I received the file but didn't understand what to do with it. Ask something like `summarize it` or `what is …?`, or for a numeric table say `find the best model`.",
-      help: `Here's what I understand. (한국어도 됩니다)
+      help: `Here's what I understand. You don't have to use these exact words; similar phrasing and small typos work too. (한국어도 됩니다)
 
 | What you want | Try saying |
 |---|---|
+| All samples at once | \`show me all the samples\`, \`run every demo\`, \`only the neural network samples\` |
 | Compare regression models | \`x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 find the best model\` |
 | A specific model | \`do linear regression\`, \`use a 3rd degree polynomial\`, \`try exponential regression\` |
 | Predict | \`predict when x is 10\` |
 | Neural network | \`train XOR\`, \`train XOR without a hidden layer\`, \`train celsius to fahrenheit\` |
 | Network prediction | \`what about 1 0?\` |
+| Ask about the result | \`what's the slope?\`, \`how many did it get right?\`, \`why is that model the best?\` |
+| Change a setting | \`try a curve instead\`, \`learning rate 0.1 again\`, \`use 8 neurons\`, \`train longer\` |
+| Compare / how-to | \`regression or neural network, which is better?\`, \`how do I prevent overfitting?\` |
+| Practice data | \`try regression on random data\` |
+| Explain an idea | \`what is linear regression?\`, \`explain learning rate\`, \`overfitting\` |
 | Files | Upload with the 📎 button (or drag and drop), then \`summarize it\`, \`what is the conclusion?\`, \`what is the average?\` |
 | Memory | \`my name is Junpyo\`, \`remember: submit by Friday\`, \`what do you remember?\` |
 | Earlier chats | \`what did we do last time?\` |
@@ -2203,6 +2293,477 @@
     }
   };
   const r_ = (k, ...a) => { const v = R[settings.lang][k]; return typeof v === "function" ? v(...a) : v; };
+
+  /* =================================================================
+     11-2. 인터넷 없이 말 알아듣기 (기본 모드)
+       ① 비슷한 말: "추세선", "피팅", "예상" 같은 말을 챗봇이 아는 말로 바꿔 줍니다.
+       ② 오타: "회기분석", "신경먕"처럼 한두 글자 틀려도 자모 단위로 비교해 알아듣습니다.
+       ③ 개념 사전: "학습률이 뭐야?", "과적합 설명해줘" 같은 질문에 인터넷 없이 답합니다.
+       ④ 가벼운 대화: 고마워, 너는 누구야, 잘 가 등
+       ⑤ 그래도 모르면: 비슷한 명령을 버튼으로 추천합니다.
+     ================================================================= */
+  const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ", JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ", JONG = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ";
+  // 한글을 자모로 풀기: "회귀" → "ㅎㅚㄱㅟ" (오타를 글자보다 작은 단위로 비교하려고)
+  function jamo(s) {
+    let o = "";
+    for (const ch of s) {
+      const k = ch.charCodeAt(0) - 0xAC00;
+      o += k >= 0 && k < 11172 ? CHO[Math.floor(k / 588)] + JUNG[Math.floor((k % 588) / 28)] + (k % 28 ? JONG[k % 28] : "") : ch;
+    }
+    return o;
+  }
+  // 편집 거리: 몇 글자를 고치면 같아지는지 (max를 넘으면 바로 멈춤)
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      let best = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < best) best = cur[j];
+      }
+      if (best > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // 문장 안에 word와 같거나 오타 한두 개 차이인 부분이 있는지
+  function fuzzyHas(text, word) {
+    const low = String(text).toLowerCase();
+    if (low.includes(word)) return true;
+    const ko = /[가-힣]/.test(word);
+    const target = ko ? jamo(word) : word;
+    const max = ko ? (target.length >= 8 ? 2 : target.length >= 4 ? 1 : 0) : (word.length >= 8 ? 2 : word.length >= 5 ? 1 : 0);
+    if (!max) return false;
+    for (const run of low.match(ko ? /[가-힣]+/g : /[a-z]+/g) || []) {
+      for (let len = Math.max(1, word.length - 1); len <= word.length + 1; len++) {
+        for (let i = 0; i + len <= run.length; i++) {
+          const sub = run.slice(i, i + len);
+          if (lev(ko ? jamo(sub) : sub, target, max) <= max) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // ① 비슷한 말 → 챗봇이 아는 말 (원래 문장 뒤에 덧붙여서 아래 규칙들이 알아듣게 함)
+  const SYNONYMS = [
+    [/추세\s*선|경향\s*선|추세|경향성|관계식|근사\s*식|근사해|근사|피팅|최소\s*제곱|최소자승|(직선|선|곡선)을?\s*(그어|그려|맞춰|찾아|구해)|식을?\s*(구해|찾아|세워|만들어|알려)|그래프|차트|플롯|도표|시각화|모델링|데이터\s*(를\s*)?분석|관계\s*(를|을)?\s*(찾아|분석|알아|구해)|회귀\s*(를\s*)?(돌려|실행|진행)|맞춰\s*(줘|봐)|trend\s*line|best[-\s]fit|curve\s+fit|least\s+squares|\bfit\b|\btrend\b|\bgraph\b|\bchart\b|\bplot\b|visuali[sz]e|analy[sz]e\s+(the\s+|this\s+|my\s+)?data|model\s+(the|this|my)\s+data|relationship\s+between|regress\s+y/i, "회귀"],
+    [/제일|최고|가장\s*좋은|베스트|뭐가\s*(제일\s*)?(맞|좋|나아|정확)|어느\s*(게|것이|모델이|쪽이)\s*(맞|좋|나아|정확)|다\s*(돌려|비교|해\s*봐)|전부\s*(돌려|비교)|모든\s*모델|which\s+(fits|is\s+(best|better))|best\s+one|try\s+(them\s+)?all|compare\s+(all|them|models)/i, "비교"],
+    [/예상|추정|추측|몇\s*(이|가)?\s*(나와|될까|돼|나올까|야)|얼마\s*(나와|될까|돼|나올까)|어떻게\s*될까|계산해\s*(줘|봐)|구해\s*(줘|봐)|대입|넣어서|에서의\s*값|일\s*경우|라면\s*(얼마|몇)|\bestimate|\bforecast|\bguess|what\s+will|\bcalculate|plug\s+in|evaluate\s+at|value\s+at|what'?s\s+y|what\s+is\s+y|y\s+(at|when|if)\b/i, "예측"],
+    [/훈련|트레이닝|가르쳐|배우게|러닝|머신\s*러닝|기계\s*학습|딥\s*러닝|인공\s*지능|뉴런|퍼셉트론|다층\s*퍼셉트론|신경\s*회로망|논리\s*(게이트|회로)|모델\s*(을\s*)?학습|학습\s*(을\s*)?(돌려|진행|시작|해\s*봐)|분류\s*(해\s*줘|해\s*봐|모델)|\bai\b|\bmlp\b|\bann\b|machine\s+learning|deep\s+learning|\bteach|\blearn\b|build\s+a\s+(neural\s+)?(net|network|model)|train\s+a\s+model|run\s+(the\s+)?training|\bclassify|logic\s+gate/i, "신경망 학습해"]
+  ];
+  // ② 자주 틀리는 핵심 단어 (오타 허용)
+  const TYPO_WORDS = [["회귀", "회귀"], ["선형", "선형"], ["비선형", "비선형"], ["다항식", "다항식"], ["거듭제곱", "거듭제곱"], ["지수함수", "지수"], ["로그함수", "로그"],
+    ["신경망", "신경망 학습해"], ["인공신경망", "신경망 학습해"], ["퍼셉트론", "신경망 학습해"], ["시그모이드", "시그모이드"], ["예측", "예측"],
+    ["regression", "regression"], ["polynomial", "polynomial"], ["quadratic", "quadratic"], ["exponential", "exponential"], ["logarithm", "logarithm"],
+    ["neural", "neural"], ["network", "neural"], ["perceptron", "neural"], ["sigmoid", "sigmoid"], ["predict", "predict"], ["linear", "linear"]];
+  function understand(tx) {
+    const hints = [];
+    SYNONYMS.forEach(([re, h]) => { if (re.test(tx) && !hints.includes(h)) hints.push(h); });
+    TYPO_WORDS.forEach(([w, h]) => { if (!hints.includes(h) && !String(tx).toLowerCase().includes(w) && fuzzyHas(tx, w)) hints.push(h); });
+    return hints.length ? tx + " " + hints.join(" ") : tx;
+  }
+
+  // ③ 개념 사전 (인터넷 없이 설명)
+  const KB = [
+    { id: "xor", re: /xor|배타적\s*논리합|exclusive\s+or/i, fz: [],
+      ko: { t: "XOR 문제", b: "두 입력이 서로 다를 때만 1이 되는 논리 연산입니다. (0,0→0 / 0,1→1 / 1,0→1 / 1,1→0)\n\n좌표평면에 찍으면 1인 점이 대각선으로 놓여 있어서, **직선 하나로는 0과 1을 나눌 수 없습니다.** 그래서 은닉층이 없는 퍼셉트론은 풀 수 없고, 은닉층이 있어야 풉니다. 1969년 민스키와 페퍼트가 이 한계를 지적한 것으로 유명합니다." },
+      en: { t: "The XOR problem", b: "A logic operation that outputs 1 only when the two inputs differ. (0,0→0 / 0,1→1 / 1,0→1 / 1,1→0)\n\nPlotted on a plane, the 1s sit on a diagonal, so **no single straight line can separate the 0s from the 1s.** A perceptron without a hidden layer cannot solve it; a hidden layer is needed. Minsky and Papert famously pointed out this limit in 1969." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["hidden", "neuron"] },
+    { id: "nonlinear", re: /비선형|곡선\s*(회귀|근사|맞춤)|non-?\s*linear|curvilinear|curve\s*fitting/i, fz: ["비선형"],
+      ko: { t: "비선형 회귀", b: "데이터가 직선이 아니라 **곡선 모양**으로 변할 때 쓰는 회귀입니다. 이 챗봇은 네 가지 곡선을 계산합니다.\n\n- 다항식: ŷ = a₀ + a₁x + a₂x² + …\n- 지수: ŷ = a·e^(bx)\n- 로그: ŷ = a·ln x + b\n- 거듭제곱: ŷ = a·x^b\n\n지수·로그·거듭제곱 모델은 로그를 씌워 직선 문제로 바꾼 뒤 최소제곱법으로 풉니다." },
+      en: { t: "Nonlinear regression", b: "Regression for data that changes along a **curve** rather than a straight line. This chatbot fits four curves.\n\n- Polynomial: ŷ = a₀ + a₁x + a₂x² + …\n- Exponential: ŷ = a·e^(bx)\n- Logarithmic: ŷ = a·ln x + b\n- Power: ŷ = a·x^b\n\nThe exponential, logarithmic and power models are turned into straight-line problems with logarithms and then solved by least squares." },
+      try: { ko: "x: 1,2,3,4,5 y: 2.7,7.4,20.1,54.6,148.4 가장 잘 맞는 모델 찾아줘", en: "x: 1,2,3,4,5 y: 2.7,7.4,20.1,54.6,148.4 find the best model" }, rel: ["poly", "exp", "linear"] },
+    { id: "linear", re: /선형|직선\s*회귀|일차\s*(함수|식|회귀)|1\s*차\s*(함수|식|회귀)|단순\s*회귀|\blinear\b|\bols\b|ordinary\s+least/i, fz: ["선형회귀", "linear"],
+      ko: { t: "선형 회귀", b: "x와 y의 관계를 **직선 ŷ = ax + b** 하나로 나타내는 방법입니다.\n\n- a는 기울기: x가 1 늘 때 y가 늘어나는 양\n- b는 절편: x가 0일 때의 y\n\n모든 점과 직선 사이의 세로 거리(오차)를 제곱해 더한 값이 가장 작아지도록 a와 b를 정합니다. 이것을 최소제곱법이라고 합니다." },
+      en: { t: "Linear regression", b: "Describes the relationship between x and y with **one straight line ŷ = ax + b**.\n\n- a is the slope: how much y grows when x grows by 1\n- b is the intercept: y when x is 0\n\na and b are chosen so that the sum of the squared vertical distances (errors) between the points and the line is as small as possible. This is the least squares method." },
+      try: { ko: "x: 1,2,3,4,5 y: 2,4.1,5.9,8.2,9.9 선형회귀 해줘", en: "x: 1,2,3,4,5 y: 2,4.1,5.9,8.2,9.9 do linear regression" }, rel: ["lsq", "r2", "nonlinear"] },
+    { id: "poly", re: /다항식|다항\s*회귀|포물선|이차\s*(함수|식|회귀|곡선)|삼차\s*(함수|식|회귀)|[2-6]\s*차\s*(함수|식|회귀|곡선)|polynomial|quadratic|cubic|quartic|higher[-\s]order/i, fz: ["다항식", "polynomial"],
+      ko: { t: "다항식 회귀", b: "ŷ = a₀ + a₁x + a₂x² + … 처럼 **x의 거듭제곱을 더한 식**으로 곡선을 맞춥니다. 2차는 포물선, 3차는 S자 모양까지 나타낼 수 있습니다.\n\n차수를 너무 높이면 점은 다 지나가지만 새 값을 엉뚱하게 예측하는 **과적합**이 생깁니다. 그래서 이 챗봇은 2~6차까지만 쓰고, 수정 R²로 다른 모델과 비교합니다." },
+      en: { t: "Polynomial regression", b: "Fits a curve with **a sum of powers of x**, ŷ = a₀ + a₁x + a₂x² + …. Degree 2 is a parabola; degree 3 can bend into an S shape.\n\nA very high degree passes through every point but predicts new values badly (**overfitting**). This chatbot therefore uses degrees 2 to 6 and compares models with adjusted R²." },
+      try: { ko: "x: -2,-1,0,1,2,3 y: 4.2,1.1,0.1,0.9,4.1,8.8 2차 다항식으로 해줘", en: "x: -2,-1,0,1,2,3 y: 4.2,1.1,0.1,0.9,4.1,8.8 use a 2nd degree polynomial" }, rel: ["overfit", "adjr2"] },
+    { id: "exp", re: /지수\s*(회귀|모델|함수|곡선|증가|감소)|^지수|지수(가|는|란|이란)|exponential/i, fz: ["exponential"],
+      ko: { t: "지수 모델", b: "ŷ = a·e^(bx) 꼴로, **일정한 비율로 빠르게 늘거나 줄어드는** 데이터(세균 증식, 방사성 붕괴, 복리 이자)에 맞습니다.\n\n양변에 자연로그를 씌우면 ln ŷ = ln a + bx 라는 직선이 되므로 선형 회귀로 a와 b를 구합니다. 그래서 **모든 y 값이 0보다 커야** 합니다." },
+      en: { t: "Exponential model", b: "ŷ = a·e^(bx) fits data that **grows or shrinks by a constant ratio** (bacterial growth, radioactive decay, compound interest).\n\nTaking the natural log of both sides gives the straight line ln ŷ = ln a + bx, so a and b come from linear regression. That is why **every y must be greater than 0**." },
+      try: { ko: "x: 1,2,3,4,5 y: 2.7,7.4,20.1,54.6,148.4 지수 회귀로 해줘", en: "x: 1,2,3,4,5 y: 2.7,7.4,20.1,54.6,148.4 try exponential regression" }, rel: ["log", "nonlinear"] },
+    { id: "log", re: /로그\s*(회귀|모델|함수|곡선)|^로그|로그(가|는|란|이란)|logarithm|\blog\s+(model|regression|function)/i, fz: ["logarithm"],
+      ko: { t: "로그 모델", b: "ŷ = a·ln x + b 꼴로, **처음에는 빠르게 늘다가 점점 느려지는** 데이터(연습량에 따른 실력, 소리의 크기 감각)에 맞습니다.\n\nx 대신 ln x를 넣으면 직선이 되므로 선형 회귀로 풉니다. ln x를 계산해야 해서 **모든 x 값이 0보다 커야** 합니다." },
+      en: { t: "Logarithmic model", b: "ŷ = a·ln x + b fits data that **rises quickly at first and then levels off** (skill versus practice, perceived loudness).\n\nUsing ln x instead of x makes it a straight line, solved by linear regression. Because ln x is needed, **every x must be greater than 0**." },
+      try: { ko: "로그 회귀로 해줘", en: "try logarithmic regression" }, rel: ["exp", "power"] },
+    { id: "power", re: /거듭\s*제곱|멱\s*함수|power\s*(model|law|regression|function)/i, fz: [],
+      ko: { t: "거듭제곱 모델", b: "ŷ = a·x^b 꼴로, **한쪽이 다른 쪽의 몇 제곱에 비례**할 때 맞습니다. 넓이(x²), 부피(x³), 배가 받는 저항(속도의 약 2제곱)이 대표적입니다.\n\n양변에 로그를 씌우면 ln ŷ = ln a + b·ln x 라는 직선이 되므로, **x와 y가 모두 0보다 커야** 합니다." },
+      en: { t: "Power model", b: "ŷ = a·x^b fits cases where **one quantity is proportional to a power of the other**: area (x²), volume (x³), or the resistance on a ship (roughly speed squared).\n\nTaking logs gives the line ln ŷ = ln a + b·ln x, so **both x and y must be greater than 0**." },
+      try: { ko: "거듭제곱 회귀로 해줘", en: "try power regression" }, rel: ["log", "nonlinear"] },
+    { id: "normaleq", re: /정규\s*방정식|가우스\s*소거|normal\s+equation|gaussian\s+elimination/i, fz: [],
+      ko: { t: "정규방정식과 가우스 소거법", b: "최소제곱법의 조건(오차 제곱합을 각 계수로 미분한 값이 0)을 정리하면 계수에 대한 연립방정식이 나옵니다. 이것이 **정규방정식** (XᵀX)·c = Xᵀy입니다.\n\n이 챗봇은 이 연립방정식을 **가우스 소거법**으로 풉니다. 식끼리 빼서 미지수를 하나씩 없앤 뒤, 맨 아래 식부터 거꾸로 대입해 답을 구하는 방법입니다." },
+      en: { t: "Normal equations and Gaussian elimination", b: "Setting the derivative of the squared-error sum to zero for each coefficient gives a system of equations, the **normal equations** (XᵀX)·c = Xᵀy.\n\nThis chatbot solves them with **Gaussian elimination**: subtract equations to remove unknowns one by one, then substitute back from the last equation upward." },
+      try: { ko: "선형회귀 해줘", en: "do linear regression" }, rel: ["lsq", "linear"] },
+    { id: "lsq", re: /최소\s*제곱|최소자승|least\s+squares/i, fz: [],
+      ko: { t: "최소제곱법", b: "회귀식을 정하는 기준입니다. 각 점에서 **실제 y − 예측 ŷ**(잔차)을 구해 제곱한 뒤 모두 더하고, 이 합이 **가장 작아지는** 계수를 고릅니다.\n\n제곱을 하는 이유는 두 가지입니다. +오차와 −오차가 서로 지워지지 않게 하고, 크게 빗나간 점에 더 큰 벌점을 주기 위해서입니다." },
+      en: { t: "Least squares", b: "The rule for choosing a regression equation. For each point take the **residual y − ŷ**, square it, add them all up, and pick the coefficients that make this sum **as small as possible**.\n\nSquaring keeps positive and negative errors from cancelling and penalizes large misses more." },
+      try: { ko: "선형회귀 해줘", en: "do linear regression" }, rel: ["normaleq", "residual", "r2"] },
+    { id: "residual", re: /잔차|residuals?/i, fz: [],
+      ko: { t: "잔차", b: "실제 값 y와 회귀식이 예측한 값 ŷ의 차이(**y − ŷ**)입니다. 잔차가 작을수록 식이 잘 맞습니다.\n\n잔차가 x에 따라 곡선 같은 무늬를 보이면, 직선이 아닌 다른 모델이 더 맞을 수 있다는 신호입니다." },
+      en: { t: "Residual", b: "The difference between the actual y and the predicted ŷ (**y − ŷ**). Smaller residuals mean a better fit.\n\nIf the residuals form a pattern such as a curve across x, a different model may fit better than a straight line." },
+      try: { ko: "가장 잘 맞는 모델 찾아줘", en: "find the best model" }, rel: ["lsq", "rmse"] },
+    { id: "adjr2", re: /(수정|조정)\s*(된\s*)?r|adjusted\s*r/i, fz: [],
+      ko: { t: "수정 R²", b: "모델의 계수가 많을수록 점수를 깎는 R²입니다. 차수가 높은 식은 R²가 무조건 조금씩 올라가기 때문에, **모델끼리 공정하게 비교**하려고 씁니다.\n\n수정 R² = 1 − (1 − R²)·(n − 1) ÷ (n − p)\n(n: 점의 개수, p: 절편을 포함한 계수의 개수)\n\n이 챗봇은 수정 R²가 가장 큰 모델을 '가장 잘 맞는 모델'로 고릅니다." },
+      en: { t: "Adjusted R²", b: "An R² that is penalized for every extra coefficient. Higher-degree equations always raise R² a little, so this is used to **compare models fairly**.\n\nAdjusted R² = 1 − (1 − R²)·(n − 1) ÷ (n − p)\n(n: number of points, p: number of coefficients including the intercept)\n\nThis chatbot picks the model with the highest adjusted R² as the best fit." },
+      try: { ko: "가장 잘 맞는 모델 찾아줘", en: "find the best model" }, rel: ["r2", "overfit"] },
+    { id: "r2", re: /결정\s*계수|r\s*²|\br\s*\^\s*2\b|\br2\b|r\s*제곱|알\s*스퀘어|r-?squared|coefficient\s+of\s+determination/i, fz: [],
+      ko: { t: "R² (결정계수)", b: "회귀식이 데이터를 얼마나 잘 설명하는지 나타내는 **0~1 사이의 값**입니다.\n\nR² = 1 − (잔차 제곱합 ÷ 전체 제곱합)\n\n1에 가까울수록 점들이 식에 가깝게 붙어 있습니다. 예를 들어 R² = 0.95면 y가 변하는 정도의 95%를 식이 설명한다는 뜻입니다. 이 챗봇은 0.95 이상을 '아주 잘 맞음'으로 봅니다." },
+      en: { t: "R² (coefficient of determination)", b: "A **value between 0 and 1** showing how well the equation explains the data.\n\nR² = 1 − (sum of squared residuals ÷ total sum of squares)\n\nCloser to 1 means the points hug the curve. R² = 0.95 means the equation explains 95% of the variation in y. This chatbot calls 0.95 and above a very good fit." },
+      try: { ko: "가장 잘 맞는 모델 찾아줘", en: "find the best model" }, rel: ["adjr2", "rmse"] },
+    { id: "rmse", re: /rmse|평균\s*제곱근\s*오차|root\s+mean\s+squared?/i, fz: [],
+      ko: { t: "RMSE (평균 제곱근 오차)", b: "예측이 **평균적으로 얼마나 빗나갔는지**를 y와 같은 단위로 보여 주는 값입니다.\n\nRMSE = √(Σ(y − ŷ)² ÷ n)\n\n0에 가까울수록 좋습니다. y가 kN 단위라면 RMSE도 kN 단위이므로, '평균 몇 kN 정도 틀린다'고 읽으면 됩니다." },
+      en: { t: "RMSE (root mean squared error)", b: "Shows **how far predictions miss on average**, in the same unit as y.\n\nRMSE = √(Σ(y − ŷ)² ÷ n)\n\nCloser to 0 is better. If y is in kN, RMSE is in kN too, so read it as 'off by about this many kN'." },
+      try: { ko: "가장 잘 맞는 모델 찾아줘", en: "find the best model" }, rel: ["r2", "loss"] },
+    { id: "overfit", re: /과적합|과대\s*적합|오버\s*피팅|과하게\s*맞|over-?fit/i, fz: ["과적합", "overfitting"],
+      ko: { t: "과적합", b: "식이 학습한 데이터의 잡음까지 외워 버려서, **주어진 점에는 아주 잘 맞지만 새 값은 엉뚱하게 예측**하는 현상입니다. 점이 n개일 때 (n−1)차 다항식은 모든 점을 정확히 지나지만, 점 사이와 바깥에서 크게 출렁입니다.\n\n막으려면 더 단순한 모델을 쓰거나(수정 R²로 비교), 데이터를 늘리거나, 일부 데이터를 검증용으로 남겨 둡니다." },
+      en: { t: "Overfitting", b: "When a model memorizes the noise in its training data, it **fits the given points very well but predicts new values badly**. With n points, a degree n−1 polynomial passes through all of them yet swings wildly between and beyond them.\n\nPrevent it with a simpler model (compare with adjusted R²), more data, or a held-out validation set." },
+      try: { ko: "6차 다항식으로 해줘", en: "use a 6th degree polynomial" }, rel: ["adjr2", "poly"] },
+    { id: "extrap", re: /외삽|내삽|보간|extrapolat|interpolat/i, fz: [],
+      ko: { t: "내삽과 외삽", b: "**내삽**은 데이터가 있는 범위 안의 값을, **외삽**은 범위 바깥의 값을 예측하는 것입니다.\n\n회귀식은 데이터 범위 안에서 확인된 관계라서 외삽은 크게 틀릴 수 있습니다. 그래서 이 챗봇은 범위 밖의 x로 예측하면 ⚠️ 경고를 함께 보여 줍니다." },
+      en: { t: "Interpolation and extrapolation", b: "**Interpolation** predicts inside the range of your data; **extrapolation** predicts outside it.\n\nA regression equation is only checked inside the data range, so extrapolation can be badly wrong. This chatbot shows a ⚠️ warning when you predict outside the range." },
+      try: { ko: "x가 100일 때 예측해줘", en: "predict when x is 100" }, rel: ["overfit"] },
+    { id: "corr", re: /상관\s*(계수|관계)?|correlation/i, fz: ["correlation"],
+      ko: { t: "상관계수", b: "두 값이 함께 움직이는 정도를 **−1~1**로 나타낸 피어슨 상관계수 r입니다.\n\n- 1에 가까움: 한쪽이 늘면 다른 쪽도 늘어남\n- −1에 가까움: 한쪽이 늘면 다른 쪽은 줄어듦\n- 0 근처: 직선 관계가 거의 없음\n\n선형 회귀에서는 R² = r²입니다. 상관이 있다고 해서 원인과 결과 관계가 있다는 뜻은 아닙니다." },
+      en: { t: "Correlation coefficient", b: "Pearson's r shows how strongly two values move together, from **−1 to 1**.\n\n- Near 1: when one rises, so does the other\n- Near −1: when one rises, the other falls\n- Near 0: almost no straight-line relationship\n\nFor linear regression, R² = r². Correlation does not prove cause and effect." },
+      try: { ko: "평균이 얼마야?", en: "what is the average?" }, rel: ["r2", "linear"] },
+    { id: "lr", re: /학습률|학습\s*속도|러닝\s*레이트|스텝\s*크기|learning\s*rate|step\s*size/i, fz: ["학습률"],
+      ko: { t: "학습률", b: "경사하강법에서 **한 번에 가중치를 얼마나 크게 고칠지** 정하는 숫자입니다.\n\n- 너무 크면: 최솟값을 지나쳐 오차가 오히려 커집니다(발산).\n- 너무 작으면: 학습이 아주 느립니다.\n\n이 챗봇은 0/1 문제는 0.5, 숫자 예측 문제는 0.1을 기본값으로 씁니다. 학습이 멈추면 `학습률 0.05로 다시 학습해줘`처럼 낮춰 보십시오." },
+      en: { t: "Learning rate", b: "The number that sets **how big each weight update is** in gradient descent.\n\n- Too large: it overshoots the minimum and the loss grows (divergence).\n- Too small: learning is very slow.\n\nThis chatbot uses 0.5 for 0/1 problems and 0.1 for numeric problems by default. If training blows up, try `train again with learning rate 0.05`." },
+      try: { ko: "XOR을 학습률 0.1로 학습해줘", en: "train XOR with learning rate 0.1" }, rel: ["gd", "epoch"] },
+    { id: "epoch", re: /에포크|에폭|반복\s*(횟수|학습|수)|epochs?|iterations?/i, fz: [],
+      ko: { t: "에포크", b: "학습 데이터 전체를 **한 번 다 보여 주는 것**을 1에포크라고 합니다. 5000에포크면 데이터 전체를 5000번 반복해서 학습한다는 뜻입니다.\n\n에포크가 늘수록 오차가 줄지만, 너무 많으면 시간이 오래 걸리고 과적합이 생길 수 있습니다. 이 챗봇의 기본값은 5000번, 최대 20000번입니다." },
+      en: { t: "Epoch", b: "One epoch means **showing the whole training set once**. 5000 epochs means repeating the whole set 5000 times.\n\nMore epochs usually lower the loss, but too many take longer and can overfit. This chatbot defaults to 5000 and allows up to 20000." },
+      try: { ko: "XOR을 10000번 학습해줘", en: "train XOR for 10000 epochs" }, rel: ["lr", "loss"] },
+    { id: "hidden", re: /은닉\s*층|숨은\s*층|중간\s*층|히든\s*레이어|hidden\s*(layers?|units?|neurons?)/i, fz: ["은닉층"],
+      ko: { t: "은닉층", b: "입력층과 출력층 **사이에 있는 층**입니다. 은닉층이 있어야 신경망이 직선 하나로는 나눌 수 없는 복잡한 관계(XOR, 곡선)를 배울 수 있습니다.\n\n은닉층과 뉴런이 많을수록 표현력은 커지지만, 학습이 느려지고 과적합 위험도 커집니다. 이 챗봇의 기본값은 은닉층 1개, 뉴런 4개입니다." },
+      en: { t: "Hidden layer", b: "A layer **between the input and output layers**. Hidden layers let a network learn relationships that a single straight line cannot separate (XOR, curves).\n\nMore layers and neurons add expressive power but train more slowly and risk overfitting. This chatbot defaults to 1 hidden layer with 4 neurons." },
+      try: { ko: "은닉층 없이 XOR 학습해줘", en: "train XOR without a hidden layer" }, rel: ["xor", "neuron"] },
+    { id: "sigmoid", re: /시그모이드|sigmoid|로지스틱\s*함수/i, fz: ["시그모이드", "sigmoid"],
+      ko: { t: "시그모이드 함수", b: "σ(z) = 1 ÷ (1 + e^(−z))로, **어떤 값이든 0과 1 사이**로 눌러 줍니다. 0.5를 기준으로 0과 1을 가르는 문제(XOR, AND, OR)의 출력층에 잘 맞습니다.\n\n입력이 아주 크거나 작으면 기울기가 거의 0이 되어 학습이 느려지는 단점이 있습니다." },
+      en: { t: "Sigmoid function", b: "σ(z) = 1 ÷ (1 + e^(−z)) squeezes **any value into 0 to 1**. It suits the output layer of 0/1 problems (XOR, AND, OR), with 0.5 as the cut-off.\n\nFor very large or small inputs its slope is nearly 0, which slows learning." },
+      try: { ko: "시그모이드로 XOR 학습해줘", en: "train XOR with sigmoid" }, rel: ["activation", "relu"] },
+    { id: "relu", re: /렐루|relu/i, fz: [],
+      ko: { t: "ReLU", b: "ReLU(z) = max(0, z)로, **음수는 0으로 만들고 양수는 그대로** 통과시킵니다. 계산이 빠르고 깊은 신경망에서도 학습이 잘 되어 많이 씁니다.\n\n이 챗봇은 음수에서도 아주 작은 기울기(0.01)를 남기는 Leaky ReLU를 써서, 뉴런이 아예 멈추는 문제를 줄였습니다." },
+      en: { t: "ReLU", b: "ReLU(z) = max(0, z) **turns negatives into 0 and passes positives unchanged**. It is fast and trains well even in deep networks.\n\nThis chatbot uses Leaky ReLU, which keeps a small slope (0.01) for negatives so neurons do not get stuck." },
+      try: { ko: "relu로 XOR 학습해줘", en: "train XOR with relu" }, rel: ["activation", "tanh"] },
+    { id: "tanh", re: /tanh|하이퍼볼릭\s*탄젠트|쌍곡\s*탄젠트/i, fz: [],
+      ko: { t: "tanh 함수", b: "tanh(z)는 값을 **−1과 1 사이**로 바꿔 줍니다. 시그모이드와 모양은 비슷하지만 0을 중심으로 대칭이라 은닉층에서 학습이 더 잘 되는 편입니다.\n\n이 챗봇의 기본 은닉층 활성화 함수입니다." },
+      en: { t: "tanh function", b: "tanh(z) maps values to **between −1 and 1**. It looks like the sigmoid but is centred on 0, which usually helps hidden layers learn.\n\nIt is this chatbot's default hidden-layer activation." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["activation", "sigmoid"] },
+    { id: "activation", re: /활성\s*화?\s*함수|activation/i, fz: ["활성화", "activation"],
+      ko: { t: "활성화 함수", b: "뉴런이 계산한 값(z)을 다음 층으로 보낼 때 거치는 함수입니다.\n\n활성화 함수가 없으면 층을 아무리 쌓아도 결국 **직선(1차식) 하나**와 같아져서, 곡선이나 XOR 같은 문제를 풀 수 없습니다. 대표적으로 시그모이드, tanh, ReLU가 있습니다." },
+      en: { t: "Activation function", b: "The function a neuron's value (z) passes through before going to the next layer.\n\nWithout it, any number of layers collapses into **one straight line (a linear function)** and cannot solve curves or XOR. Common choices are sigmoid, tanh and ReLU." },
+      try: { ko: "시그모이드로 XOR 학습해줘", en: "train XOR with sigmoid" }, rel: ["sigmoid", "relu", "tanh"] },
+    { id: "weight", re: /가중치|편향|바이어스|\bweights?\b|\bbias\b/i, fz: ["가중치"],
+      ko: { t: "가중치와 편향", b: "**가중치(w)**는 각 입력이 결과에 얼마나 큰 영향을 주는지 나타내는 숫자이고, **편향(b)**은 결과를 위아래로 옮겨 주는 숫자입니다. 학습은 결국 이 숫자들을 고치는 과정입니다.\n\n이 챗봇의 신경망 그림에서 파란 선은 양수, 빨간 선은 음수 가중치이고, 굵을수록 영향이 큽니다." },
+      en: { t: "Weights and biases", b: "A **weight (w)** says how strongly each input affects the result; a **bias (b)** shifts the result up or down. Training is the process of adjusting these numbers.\n\nIn this chatbot's network diagram, blue lines are positive weights, red lines negative, and thicker lines matter more." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["neuron", "backprop"] },
+    { id: "neuron", re: /뉴런|퍼셉트론|노드|neurons?|perceptron|\bnodes?\b|\bunits?\b/i, fz: ["퍼셉트론", "perceptron"],
+      ko: { t: "뉴런과 퍼셉트론", b: "**뉴런**은 신경망의 계산 단위입니다. 입력값마다 가중치를 곱해 더하고 편향을 더한 뒤(z = w₁x₁ + w₂x₂ + b), 활성화 함수를 거쳐 출력을 냅니다.\n\n은닉층 없이 뉴런 하나만 있는 것을 **퍼셉트론**이라고 하며, AND·OR처럼 직선 하나로 나눌 수 있는 문제만 풀 수 있습니다." },
+      en: { t: "Neurons and the perceptron", b: "A **neuron** is the computing unit of a network. It multiplies each input by a weight, adds them and a bias (z = w₁x₁ + w₂x₂ + b), then passes the result through an activation function.\n\nA single neuron with no hidden layer is a **perceptron**; it can only solve problems a straight line can split, such as AND and OR." },
+      try: { ko: "AND 문제 학습해줘", en: "train the AND problem" }, rel: ["weight", "activation", "xor"] },
+    { id: "backprop", re: /역\s*전파|backprop/i, fz: ["역전파", "backpropagation"],
+      ko: { t: "역전파", b: "출력에서 생긴 오차를 **거꾸로 전달**하면서, 각 가중치가 오차에 얼마나 책임이 있는지(기울기)를 계산하는 방법입니다.\n\n미분의 연쇄 법칙(chain rule)을 써서 출력층부터 입력층 방향으로 차례대로 계산합니다. 이렇게 구한 기울기로 경사하강법을 써서 가중치를 고칩니다." },
+      en: { t: "Backpropagation", b: "Sends the output error **backwards** through the network to work out how much each weight is responsible for it (its gradient).\n\nIt uses the chain rule of calculus, layer by layer from the output back to the input. The gradients are then used by gradient descent to update the weights." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["gd", "weight"] },
+    { id: "gd", re: /경사\s*하강|기울기\s*하강|gradient\s*descent|\bsgd\b/i, fz: ["경사하강"],
+      ko: { t: "경사하강법", b: "오차가 줄어드는 방향(기울기의 반대 방향)으로 **가중치를 조금씩 움직이는** 방법입니다.\n\n새 가중치 = 원래 가중치 − 학습률 × 기울기\n\n안개 낀 산에서 발밑이 가장 가파르게 내려가는 쪽으로 한 걸음씩 걸어 골짜기(오차가 가장 작은 곳)를 찾는 것과 비슷합니다. 이 챗봇은 예제를 하나씩 섞어 가며 고치는 확률적 경사하강법(SGD)을 씁니다." },
+      en: { t: "Gradient descent", b: "Moves **the weights a little at a time** in the direction that lowers the error (opposite to the gradient).\n\nnew weight = old weight − learning rate × gradient\n\nIt is like walking down a foggy mountain by always stepping where the ground drops most steeply. This chatbot uses stochastic gradient descent (SGD), updating after each shuffled example." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["lr", "backprop", "loss"] },
+    { id: "loss", re: /손실\s*함수|오차\s*함수|비용\s*함수|손실|\bloss\b|cost\s*function|\bmse\b|평균\s*제곱\s*오차/i, fz: [],
+      ko: { t: "손실(오차) 함수", b: "예측이 정답과 얼마나 다른지 **하나의 숫자**로 나타낸 것입니다. 이 챗봇은 평균제곱오차(MSE), 즉 (예측 − 정답)²의 평균을 씁니다.\n\n학습은 이 값을 가장 작게 만드는 가중치를 찾는 과정입니다. 결과 카드의 '오차 그래프'는 반복할수록 이 값이 줄어드는 모습입니다." },
+      en: { t: "Loss function", b: "Turns how far predictions are from the answers into **a single number**. This chatbot uses mean squared error (MSE), the average of (prediction − target)².\n\nTraining searches for the weights that make this number smallest; the loss chart on the result card shows it falling over the epochs." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["gd", "epoch"] },
+    { id: "normalize", re: /정규화|스케일링|normaliz|feature\s+scaling/i, fz: [],
+      ko: { t: "정규화", b: "입력과 출력 값의 **범위를 일정하게 맞추는** 작업입니다. 온도가 0~40이고 다른 입력이 0~1이면 큰 값이 학습을 휘두르게 됩니다.\n\n이 챗봇은 입력을 −1~1, 출력을 0~1 범위로 바꿔서 학습하고, 결과를 보여 줄 때 원래 단위로 되돌립니다." },
+      en: { t: "Normalization", b: "**Rescaling inputs and outputs to a common range.** If one input runs from 0 to 40 and another from 0 to 1, the large one dominates training.\n\nThis chatbot rescales inputs to −1…1 and outputs to 0…1 for training, then converts results back to the original units." },
+      try: { ko: "섭씨 화씨 신경망 학습해줘", en: "train celsius to fahrenheit" }, rel: ["nn"] },
+    { id: "ai", re: /딥\s*러닝|머신\s*러닝|기계\s*학습|인공\s*지능|deep\s*learning|machine\s*learning|\bai\b|artificial\s+intelligence/i, fz: [],
+      ko: { t: "인공지능 · 머신러닝 · 딥러닝", b: "**인공지능(AI)**은 사람처럼 판단하는 컴퓨터 기술 전체를 말합니다. 그중 데이터에서 규칙을 스스로 배우는 방법이 **머신러닝(기계학습)**이고, 회귀 분석도 가장 기본적인 머신러닝입니다.\n\n은닉층을 여러 겹 쌓은 인공신경망으로 배우는 것을 **딥러닝**이라고 합니다." },
+      en: { t: "AI, machine learning and deep learning", b: "**Artificial intelligence (AI)** covers computer techniques that make human-like judgements. **Machine learning** is the part that learns rules from data; regression is its most basic example.\n\nLearning with neural networks that stack many hidden layers is **deep learning**." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["nn", "linear"] },
+    { id: "nn", re: /인공\s*신경망|신경망|신경\s*회로망|뉴럴\s*넷|뉴럴\s*네트워크|neural\s*net|\bann\b/i, fz: ["신경망", "neural"],
+      ko: { t: "인공신경망", b: "뇌의 신경세포가 연결된 모습을 본떠 만든 계산 모델입니다. **입력층 → 은닉층 → 출력층**으로 뉴런이 연결되어 있고, 각 연결에는 가중치가 있습니다.\n\n정답이 있는 예제를 여러 번 보여 주면서 예측과 정답의 차이(오차)가 줄도록 가중치를 고치는 것을 **학습**이라고 합니다. 회귀식처럼 식의 모양을 미리 정하지 않아도 복잡한 관계를 배울 수 있습니다." },
+      en: { t: "Artificial neural network", b: "A computing model inspired by connected brain cells. Neurons are linked **input layer → hidden layers → output layer**, and every link has a weight.\n\n**Training** means showing labelled examples many times and adjusting the weights so the gap between prediction and answer shrinks. Unlike a regression equation, you don't have to choose the shape of the formula in advance." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["neuron", "backprop", "hidden"] },
+    { id: "regression", re: /회귀|regression|regress\b/i, fz: ["회귀", "regression"],
+      ko: { t: "회귀 분석", b: "주어진 데이터(x, y)를 보고 **y가 x에 따라 어떻게 변하는지 나타내는 식**을 찾는 방법입니다. 식을 찾으면 측정하지 않은 x에서 y를 예측할 수 있습니다.\n\n직선으로 나타내면 **선형 회귀**, 곡선으로 나타내면 **비선형 회귀**입니다. '회귀'라는 이름은 골턴이 자녀의 키가 평균 쪽으로 되돌아가는 경향을 연구한 데서 나왔습니다." },
+      en: { t: "Regression analysis", b: "Finding **an equation that describes how y changes with x** from data (x, y). With the equation you can predict y at x values you never measured.\n\nA straight line is **linear regression**; a curve is **nonlinear regression**. The name comes from Galton's study of children's heights 'regressing' toward the average." },
+      try: { ko: "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 가장 잘 맞는 모델 찾아줘", en: "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 find the best model" }, rel: ["linear", "nonlinear", "r2"] }
+  ];
+  // 개념 사전 추가분 (회귀 · 비선형 회귀 · 인공신경망)
+  const KB_MORE = [
+    // ---------- 회귀 기초 ----------
+    { id: "variables", re: /독립\s*변수|종속\s*변수|설명\s*변수|반응\s*변수|입력\s*변수|출력\s*변수|목표\s*변수|independent\s+variables?|dependent\s+variables?|explanatory\s+variables?|response\s+variables?|predictors?|\bfeatures?\b/i, fz: ["독립변수", "종속변수"],
+      ko: { t: "독립변수와 종속변수", b: "**독립변수(x)**는 원인이나 입력이 되는 값이고, **종속변수(y)**는 그 결과로 정해지는 값입니다. 예를 들어 '배의 속도에 따른 저항'에서는 속도가 독립변수, 저항이 종속변수입니다.\n\n신경망에서는 같은 뜻으로 입력(input)과 정답(target)이라는 말을 씁니다." },
+      en: { t: "Independent and dependent variables", b: "The **independent variable (x)** is the cause or input; the **dependent variable (y)** is the result it determines. In 'ship resistance versus speed', speed is independent and resistance is dependent.\n\nNeural networks call the same things inputs and targets." },
+      try: { ko: "x: 1,2,3,4,5 y: 2,4.1,5.9,8.2,9.9 선형회귀 해줘", en: "x: 1,2,3,4,5 y: 2,4.1,5.9,8.2,9.9 do linear regression" }, rel: ["linear", "label"] },
+    { id: "slope", re: /기울기|y\s*절편|절편|\bslope\b|intercept/i, fz: [],
+      ko: { t: "기울기와 절편", b: "직선 ŷ = ax + b에서 **기울기 a**는 x가 1 늘 때 y가 변하는 양이고, **절편 b**는 x가 0일 때의 y 값입니다.\n\n최소제곱법으로 구한 기울기는 a = Σ(x − x̄)(y − ȳ) ÷ Σ(x − x̄)² 입니다. 기울기가 음수면 x가 늘수록 y가 줄어든다는 뜻입니다." },
+      en: { t: "Slope and intercept", b: "In the line ŷ = ax + b, the **slope a** is how much y changes when x rises by 1, and the **intercept b** is y when x is 0.\n\nThe least-squares slope is a = Σ(x − x̄)(y − ȳ) ÷ Σ(x − x̄)². A negative slope means y falls as x rises." },
+      try: { ko: "x: 1,2,3,4,5 y: 2,4.1,5.9,8.2,9.9 선형회귀 해줘", en: "x: 1,2,3,4,5 y: 2,4.1,5.9,8.2,9.9 do linear regression" }, rel: ["linear", "coef"] },
+    { id: "coef", re: /회귀\s*계수|계수|coefficients?/i, fz: [],
+      ko: { t: "회귀계수", b: "회귀식에 들어 있는 숫자들(ŷ = a₀ + a₁x + a₂x² 의 a₀, a₁, a₂)을 **회귀계수**라고 합니다. 최소제곱법은 이 계수들을 정하는 방법입니다.\n\n선형 회귀에서 계수 a₁은 'x가 1 늘 때 y가 평균적으로 얼마나 변하는지'를 뜻합니다." },
+      en: { t: "Regression coefficients", b: "The numbers in a regression equation (a₀, a₁, a₂ in ŷ = a₀ + a₁x + a₂x²) are its **coefficients**. Least squares is how they are chosen.\n\nIn linear regression, a₁ means how much y changes on average when x rises by 1." },
+      try: { ko: "2차 다항식으로 해줘", en: "use a 2nd degree polynomial" }, rel: ["slope", "lsq"] },
+    { id: "trendline", re: /추세\s*선|경향\s*선|trend\s*line|line\s+of\s+best\s+fit|best[-\s]fit\s+line/i, fz: ["추세선"],
+      ko: { t: "추세선", b: "점들의 전체적인 흐름을 보여 주는 선이나 곡선으로, **회귀선**과 같은 말입니다. 엑셀의 '추세선 추가'도 최소제곱법으로 계산합니다.\n\n이 챗봇의 결과 그래프에서 빨간 선이 추세선입니다." },
+      en: { t: "Trend line", b: "A line or curve showing the overall direction of the points; another name for the **regression line**. Excel's 'Add Trendline' also uses least squares.\n\nThe red line in this chatbot's result chart is the trend line." },
+      try: { ko: "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 추세선 그려줘", en: "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 draw a trend line" }, rel: ["regression", "scatter"] },
+    { id: "scatter", re: /산점도|산포도|산포\s*그래프|scatter\s*(plot|diagram|graph|chart)?/i, fz: ["산점도"],
+      ko: { t: "산점도", b: "(x, y) 데이터를 좌표평면에 **점으로 찍은 그래프**입니다. 회귀 분석을 하기 전에 산점도를 보면 직선 모양인지, 곡선 모양인지, 동떨어진 점(이상치)이 있는지 알 수 있습니다.\n\n이 챗봇의 결과 그래프에서 파란 점이 산점도입니다." },
+      en: { t: "Scatter plot", b: "A chart that **plots each (x, y) pair as a dot**. Looking at it before fitting shows whether the data is straight or curved and whether any point stands far apart (an outlier).\n\nThe blue dots in this chatbot's chart are the scatter plot." },
+      try: { ko: "가장 잘 맞는 모델 찾아줘", en: "find the best model" }, rel: ["trendline", "outlier"] },
+    { id: "outlier", re: /이상치|이상값|특이값|아웃\s*라이어|outliers?/i, fz: ["이상치"],
+      ko: { t: "이상치", b: "다른 점들과 **동떨어진 값**입니다. 최소제곱법은 오차를 제곱하므로 이상치 하나가 회귀선을 크게 끌어당길 수 있습니다.\n\n먼저 측정이나 입력 실수인지 확인하고, 이유가 있을 때만 빼십시오. 이상치에 덜 흔들리는 지표로는 MAE가 있습니다." },
+      en: { t: "Outlier", b: "A value that **sits far from the others**. Because least squares squares the errors, one outlier can pull the regression line a lot.\n\nFirst check whether it is a measurement or typing mistake, and remove it only with a reason. MAE is a measure less affected by outliers." },
+      try: { ko: "x: 1,2,3,4,5,6 y: 2,4,6,8,30,12 선형회귀 해줘", en: "x: 1,2,3,4,5,6 y: 2,4,6,8,30,12 do linear regression" }, rel: ["mae", "residual"] },
+    { id: "mean", re: /평균|\bmean\b|\baverage\b/i, fz: [],
+      ko: { t: "평균", b: "값을 모두 더해 개수로 나눈 것입니다(x̄ = Σx ÷ n). 회귀선은 항상 (x̄, ȳ) 점을 지납니다.\n\n평균은 이상치에 쉽게 흔들리므로, 한쪽으로 치우친 데이터에서는 가운데 값인 중앙값도 함께 보는 것이 좋습니다." },
+      en: { t: "Mean", b: "The sum of the values divided by their count (x̄ = Σx ÷ n). A least-squares line always passes through the point (x̄, ȳ).\n\nThe mean is easily pulled by outliers, so for skewed data also look at the median." },
+      try: { ko: "평균이 얼마야?", en: "what is the average?" }, rel: ["variance", "stdev"] },
+    { id: "variance", re: /분산|variance/i, fz: [],
+      ko: { t: "분산", b: "값들이 평균에서 **얼마나 퍼져 있는지**를 나타냅니다. 각 값과 평균의 차이를 제곱해 평균을 냅니다(표본 분산 s² = Σ(x − x̄)² ÷ (n − 1)).\n\nR²는 'y의 분산 중 회귀식이 설명하는 비율'이라고 볼 수 있습니다." },
+      en: { t: "Variance", b: "How **spread out** the values are around the mean: the average squared difference from the mean (sample variance s² = Σ(x − x̄)² ÷ (n − 1)).\n\nR² can be read as the share of y's variance that the equation explains." },
+      try: { ko: "평균이 얼마야?", en: "what is the average?" }, rel: ["stdev", "r2"] },
+    { id: "stdev", re: /표준\s*편차|standard\s+deviation|\bstd\b/i, fz: ["표준편차"],
+      ko: { t: "표준편차", b: "분산에 제곱근을 씌운 값으로, 데이터와 **같은 단위**로 퍼진 정도를 나타냅니다. 평균이 10, 표준편차가 2라면 값들이 대략 8~12 근처에 모여 있다는 뜻입니다.\n\n이 챗봇은 CSV나 엑셀 파일을 올리면 열마다 표준편차를 계산해 줍니다." },
+      en: { t: "Standard deviation", b: "The square root of the variance, giving spread in **the same unit as the data**. A mean of 10 with a standard deviation of 2 means values cluster roughly around 8 to 12.\n\nUpload a CSV or Excel file and this chatbot computes it for every column." },
+      try: { ko: "평균이 얼마야?", en: "what is the average?" }, rel: ["variance", "mean"] },
+    { id: "mae", re: /\bmae\b|평균\s*절대\s*오차|mean\s+absolute\s+error/i, fz: [],
+      ko: { t: "MAE (평균 절대 오차)", b: "예측이 빗나간 크기의 평균입니다. MAE = Σ|y − ŷ| ÷ n.\n\nRMSE는 오차를 제곱하므로 크게 빗나간 점에 민감하지만, MAE는 모든 오차를 똑같이 다루어 **이상치에 덜 흔들립니다.**" },
+      en: { t: "MAE (mean absolute error)", b: "The average size of the misses: MAE = Σ|y − ŷ| ÷ n.\n\nRMSE squares errors and so reacts strongly to big misses; MAE treats all errors alike and is **less affected by outliers**." },
+      try: { ko: "가장 잘 맞는 모델 찾아줘", en: "find the best model" }, rel: ["rmse", "outlier"] },
+    { id: "pvalue", re: /p\s*-?\s*값|p-?values?|유의\s*확률|유의\s*수준|통계적\s*유의|statistical(ly)?\s+significan/i, fz: [],
+      ko: { t: "p값 (유의확률)", b: "'x와 y가 사실은 아무 관계가 없는데도' 지금만큼 강한 결과가 우연히 나올 확률입니다. 보통 0.05보다 작으면 관계가 **통계적으로 유의하다**고 말합니다.\n\np값이 작다고 관계가 크다는 뜻은 아닙니다. 이 챗봇은 p값을 계산하지 않고 R²와 RMSE로 맞는 정도를 보여 줍니다." },
+      en: { t: "p-value", b: "The probability of seeing a result at least this strong by chance **if x and y had no real relationship**. Below 0.05 is usually called **statistically significant**.\n\nA small p-value does not mean a large effect. This chatbot does not compute p-values; it reports R² and RMSE." },
+      try: { ko: "가장 잘 맞는 모델 찾아줘", en: "find the best model" }, rel: ["r2", "corr"] },
+    { id: "multiple", re: /다중\s*(선형\s*)?회귀|다변수\s*회귀|multiple\s+(linear\s+)?regression|multivariate\s+regression|multi-?variable\s+regression/i, fz: ["다중회귀"],
+      ko: { t: "다중 회귀", b: "독립변수가 여러 개인 회귀입니다. ŷ = b₀ + b₁x₁ + b₂x₂ + … 꼴로, 예를 들어 배의 저항을 속도와 흘수(물에 잠긴 깊이)로 함께 설명할 때 씁니다.\n\n이 챗봇의 회귀는 x가 하나인 경우를 다룹니다. 입력이 여러 개인 관계는 인공신경망으로 학습할 수 있습니다." },
+      en: { t: "Multiple regression", b: "Regression with several independent variables: ŷ = b₀ + b₁x₁ + b₂x₂ + …, for example explaining ship resistance by both speed and draft.\n\nThis chatbot's regression handles one x. Relationships with several inputs can be learned with the neural network." },
+      try: { ko: "입력 [[0,0],[0,1],[1,0],[1,1]] 출력 [0,1,1,1] 신경망 학습해줘", en: "inputs [[0,0],[0,1],[1,0],[1,1]] outputs [0,1,1,1] train a neural network" }, rel: ["collinear", "linear", "nn"] },
+    { id: "collinear", re: /다중\s*공선성|공선성|multicollinear|collinear/i, fz: [],
+      ko: { t: "다중공선성", b: "다중 회귀에서 **독립변수끼리 서로 강하게 연관**되어 있는 상태입니다. 그러면 어느 변수가 y에 영향을 주는지 가려내기 어려워 계수가 크게 흔들립니다.\n\n비슷한 변수 중 하나를 빼거나, 릿지 회귀 같은 규제를 써서 줄입니다." },
+      en: { t: "Multicollinearity", b: "In multiple regression, **independent variables that are strongly related to each other**. It becomes hard to tell which one drives y, so the coefficients swing wildly.\n\nDrop one of the similar variables or use regularization such as ridge regression." },
+      try: { ko: "다중 회귀 설명해줘", en: "explain multiple regression" }, rel: ["multiple", "regularize"] },
+    { id: "logistic", re: /로지스틱\s*회귀|logistic\s+regression/i, fz: [],
+      ko: { t: "로지스틱 회귀", b: "이름은 회귀지만 실제로는 **분류**에 쓰는 방법입니다. 선형식 z = b₀ + b₁x를 시그모이드 함수에 넣어 '1일 확률'(0~1)을 구합니다.\n\n최소제곱법 대신 교차 엔트로피를 줄이도록 학습합니다. 시그모이드 출력을 가진 뉴런 하나가 바로 로지스틱 회귀입니다." },
+      en: { t: "Logistic regression", b: "Despite the name, it is used for **classification**. A linear expression z = b₀ + b₁x goes through the sigmoid to give the probability of class 1 (0 to 1).\n\nIt is trained by minimizing cross-entropy rather than least squares. A single neuron with a sigmoid output is exactly logistic regression." },
+      try: { ko: "AND 문제 학습해줘", en: "train the AND problem" }, rel: ["sigmoid", "classify", "crossentropy"] },
+    { id: "linearize", re: /선형화|로그\s*변환|로그를\s*씌|linearization|lineari[sz]e|log\s*transform/i, fz: [],
+      ko: { t: "선형화 (로그 변환)", b: "곡선 모양의 식에 로그를 씌워 **직선 문제로 바꾸는** 방법입니다.\n\n- 지수: ŷ = a·e^(bx) → ln ŷ = ln a + bx\n- 거듭제곱: ŷ = a·x^b → ln ŷ = ln a + b·ln x\n\n바꾼 뒤에는 선형 회귀로 쉽게 풀 수 있습니다. 다만 로그 눈금에서 오차를 줄이므로, 원래 곡선에서 직접 오차를 줄인 결과와 조금 다를 수 있습니다." },
+      en: { t: "Linearization (log transform)", b: "Taking logs of a curved equation to **turn it into a straight-line problem**.\n\n- Exponential: ŷ = a·e^(bx) → ln ŷ = ln a + bx\n- Power: ŷ = a·x^b → ln ŷ = ln a + b·ln x\n\nIt can then be solved with linear regression. Because the errors are minimized on the log scale, the result can differ slightly from fitting the original curve directly." },
+      try: { ko: "x: 1,2,3,4,5 y: 2.7,7.4,20.1,54.6,148.4 지수 회귀로 해줘", en: "x: 1,2,3,4,5 y: 2.7,7.4,20.1,54.6,148.4 try exponential regression" }, rel: ["exp", "power", "nlls"] },
+    { id: "nlls", re: /비선형\s*최소\s*제곱|가우스\s*-?\s*뉴턴|레벤버그|nonlinear\s+least\s+squares|gauss[-\s]newton|levenberg/i, fz: [],
+      ko: { t: "비선형 최소제곱법", b: "곡선 식의 계수를 **반복해서 조금씩 고쳐 가며** 원래 곡선의 오차 제곱합을 직접 줄이는 방법입니다. 가우스-뉴턴법, 레벤버그-마쿼트법이 대표적입니다.\n\n시작값을 정해야 하고 계산이 길지만 어떤 모양의 식에도 쓸 수 있습니다. 이 챗봇은 더 간단한 선형화(로그 변환) 방법을 씁니다." },
+      en: { t: "Nonlinear least squares", b: "Minimizes the squared error of the original curve directly by **adjusting the coefficients step by step**. Gauss–Newton and Levenberg–Marquardt are the best-known methods.\n\nIt needs starting values and more computation but works for any equation shape. This chatbot uses the simpler linearization (log transform) instead." },
+      try: { ko: "선형화 설명해줘", en: "explain linearization" }, rel: ["linearize", "lsq"] },
+    { id: "underfit", re: /과소\s*적합|언더\s*피팅|underfit/i, fz: ["과소적합"],
+      ko: { t: "과소적합", b: "모델이 **너무 단순해서** 데이터의 흐름조차 따라가지 못하는 상태입니다. 곡선 데이터에 직선을 맞추는 경우가 대표적이며, 학습 데이터와 새 데이터 모두에서 오차가 큽니다.\n\n더 복잡한 모델(다항식, 은닉층 추가)을 쓰거나 학습을 더 오래 하면 나아집니다." },
+      en: { t: "Underfitting", b: "A model that is **too simple** to follow even the overall pattern, such as a straight line on curved data. Errors are large on both training and new data.\n\nUse a more complex model (a polynomial, more hidden neurons) or train longer." },
+      try: { ko: "x: 1,2,3,4,5,6 y: 1,4,9,16,25,36 선형회귀 해줘", en: "x: 1,2,3,4,5,6 y: 1,4,9,16,25,36 do linear regression" }, rel: ["overfit", "biasvar"] },
+    { id: "biasvar", re: /편향\s*-?\s*분산|편향과\s*분산|bias[-\s]variance/i, fz: [],
+      ko: { t: "편향-분산 트레이드오프", b: "모델이 단순하면 **편향**(늘 같은 쪽으로 틀림)이 커서 과소적합이 되고, 복잡하면 **분산**(데이터가 조금만 바뀌어도 결과가 크게 바뀜)이 커서 과적합이 됩니다.\n\n둘을 동시에 줄일 수는 없어서, 새 데이터에서 오차가 가장 작은 적당한 복잡도를 찾아야 합니다." },
+      en: { t: "Bias–variance trade-off", b: "A simple model has high **bias** (it is wrong in a consistent way) and underfits; a complex model has high **variance** (small data changes swing the result) and overfits.\n\nYou cannot lower both at once, so you look for the complexity that gives the smallest error on new data." },
+      try: { ko: "과적합 설명해줘", en: "explain overfitting" }, rel: ["overfit", "underfit"] },
+    { id: "cv", re: /교차\s*검증|cross[-\s]?validation|k-?fold|k\s*겹/i, fz: ["교차검증"],
+      ko: { t: "교차 검증", b: "데이터를 k개 묶음으로 나눈 뒤, **한 묶음은 시험용, 나머지는 학습용**으로 쓰는 일을 k번 돌아가며 하고 결과를 평균 내는 방법입니다.\n\n데이터가 적을 때도 모델이 새 데이터에서 얼마나 잘 맞을지 공정하게 평가할 수 있습니다." },
+      en: { t: "Cross-validation", b: "Split the data into k groups, then k times **use one group for testing and the rest for training**, and average the results.\n\nIt gives a fair estimate of performance on new data even when data is scarce." },
+      try: { ko: "과적합 설명해줘", en: "explain overfitting" }, rel: ["split", "overfit"] },
+    { id: "split", re: /(훈련|학습|테스트|검증)\s*(데이터|세트|셋|용\s*데이터)|데이터\s*분할|train(ing)?\s*(set|data)|test\s*(set|data)|validation\s*(set|data)|train[-\s]test\s+split/i, fz: [],
+      ko: { t: "학습·검증·테스트 데이터", b: "**학습 데이터**로 모델을 만들고, **검증 데이터**로 설정(학습률 등)을 고르고, **테스트 데이터**로 마지막에 실력을 확인합니다. 보통 70 : 15 : 15 정도로 나눕니다.\n\n이 챗봇의 예제는 데이터가 몇 개뿐이라 모든 데이터로 학습합니다." },
+      en: { t: "Training, validation and test sets", b: "The **training set** builds the model, the **validation set** helps choose settings such as the learning rate, and the **test set** gives the final check. A 70 : 15 : 15 split is common.\n\nThis chatbot's examples are tiny, so it trains on all the data." },
+      try: { ko: "교차 검증 설명해줘", en: "explain cross-validation" }, rel: ["cv", "overfit"] },
+    { id: "regularize", re: /정칙화|규제|정규화\s*항|릿지|라쏘|\bridge\b|\blasso\b|regulari[sz]|\bl1\b|\bl2\b/i, fz: [],
+      ko: { t: "규제 (정칙화)", b: "오차에 **계수나 가중치의 크기에 대한 벌점**을 더해서, 식이 지나치게 복잡해지는 것을 막는 방법입니다. 과적합을 줄이는 대표적인 방법입니다.\n\n- 릿지(L2): λΣw² 를 더함 → 계수를 고르게 작게\n- 라쏘(L1): λΣ|w| 를 더함 → 일부 계수를 0으로 만듦\n\n한국어로 '정규화'라고도 불러서, 데이터 범위를 맞추는 정규화와 헷갈리기 쉽습니다." },
+      en: { t: "Regularization", b: "Adds **a penalty on the size of the coefficients or weights** to the error so the equation cannot become too complex. It is a standard way to reduce overfitting.\n\n- Ridge (L2): adds λΣw² → shrinks all coefficients\n- Lasso (L1): adds λΣ|w| → sets some coefficients to 0" },
+      try: { ko: "과적합 설명해줘", en: "explain overfitting" }, rel: ["overfit", "collinear"] },
+    // ---------- 인공신경망 ----------
+    { id: "gates", re: /논리\s*(게이트|회로|연산)|and\s*게이트|or\s*게이트|논리곱|논리합|logic\s+gates?|\band\s+gate|\bor\s+gate|\bnand\b|\bnor\b/i, fz: [],
+      ko: { t: "논리 게이트 (AND · OR)", b: "**AND**는 두 입력이 모두 1일 때만 1, **OR**는 하나라도 1이면 1을 내는 연산입니다.\n\n두 문제는 직선 하나로 0과 1을 나눌 수 있어서, 은닉층이 없는 퍼셉트론으로도 풀립니다. 반면 XOR은 은닉층이 필요합니다." },
+      en: { t: "Logic gates (AND, OR)", b: "**AND** outputs 1 only when both inputs are 1; **OR** outputs 1 when at least one is.\n\nBoth can be split by one straight line, so a perceptron without a hidden layer solves them. XOR needs a hidden layer." },
+      try: { ko: "AND 문제 학습해줘", en: "train the AND problem" }, rel: ["xor", "neuron"] },
+    { id: "mlp", re: /다층\s*퍼셉트론|순방향\s*신경망|피드\s*포워드|multi-?layer\s+perceptron|\bmlp\b|feed-?forward/i, fz: [],
+      ko: { t: "다층 퍼셉트론 (MLP)", b: "은닉층이 하나 이상 있는 가장 기본적인 신경망입니다. 신호가 입력층 → 은닉층 → 출력층으로 **한 방향으로만** 흘러서 순방향 신경망이라고도 합니다.\n\n이 챗봇이 학습하는 신경망이 바로 다층 퍼셉트론입니다." },
+      en: { t: "Multilayer perceptron (MLP)", b: "The most basic neural network with one or more hidden layers. Signals flow **one way only**, input → hidden → output, so it is also called a feedforward network.\n\nThe network this chatbot trains is an MLP." },
+      try: { ko: "XOR을 은닉층 2개로 학습해줘", en: "train XOR with 2 hidden layers" }, rel: ["neuron", "hidden", "uat"] },
+    { id: "layers", re: /입력\s*층|출력\s*층|input\s+layers?|output\s+layers?/i, fz: [],
+      ko: { t: "입력층과 출력층", b: "**입력층**은 데이터를 받는 층으로, 입력값의 개수만큼 뉴런이 있습니다. **출력층**은 결과를 내는 층으로, 정답의 개수만큼 뉴런이 있습니다.\n\nXOR은 입력 2개, 출력 1개라서 입력층 뉴런 2개, 출력층 뉴런 1개입니다. 그 사이가 은닉층입니다." },
+      en: { t: "Input and output layers", b: "The **input layer** receives the data and has one neuron per input value. The **output layer** produces the result and has one neuron per target value.\n\nXOR has 2 inputs and 1 output, so 2 input neurons and 1 output neuron. The layers in between are hidden layers." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["hidden", "neuron"] },
+    { id: "forward", re: /순전파|순방향\s*전파|forward\s*(propagation|pass)/i, fz: ["순전파"],
+      ko: { t: "순전파", b: "입력값에서 시작해 층마다 '가중치 곱하기 → 더하기 → 활성화 함수'를 거쳐 **출력까지 계산하는 과정**입니다. 예측할 때는 순전파만 합니다.\n\n학습할 때는 순전파로 예측을 구하고, 역전파로 오차를 거꾸로 보내 가중치를 고치는 일을 반복합니다." },
+      en: { t: "Forward propagation", b: "**Computing from the inputs all the way to the output**, layer by layer: multiply by weights, add, apply the activation. Prediction uses only this step.\n\nTraining repeats forward propagation to get a prediction and backpropagation to send the error back and fix the weights." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["backprop", "activation"] },
+    { id: "chain", re: /연쇄\s*법칙|체인\s*룰|chain\s+rule/i, fz: [],
+      ko: { t: "연쇄 법칙", b: "겹쳐 있는 함수의 미분을 **각 단계의 미분을 곱해서** 구하는 규칙입니다. dz/dx = (dz/dy) × (dy/dx).\n\n신경망은 층이 겹친 함수이므로, 역전파는 이 규칙을 출력층부터 차례로 적용해 각 가중치의 기울기를 구합니다." },
+      en: { t: "Chain rule", b: "The rule for differentiating nested functions by **multiplying the derivative of each step**: dz/dx = (dz/dy) × (dy/dx).\n\nA network is a stack of nested functions, so backpropagation applies this rule from the output layer backwards to get every weight's gradient." },
+      try: { ko: "역전파 설명해줘", en: "explain backpropagation" }, rel: ["backprop", "gradient"] },
+    { id: "gradient", re: /그래디언트|편미분|미분|\bgradients?\b|derivative/i, fz: [],
+      ko: { t: "기울기 (그래디언트)", b: "오차를 각 가중치로 편미분한 값을 모은 것으로, **오차가 가장 빨리 커지는 방향**을 가리킵니다. 그래서 그 반대 방향으로 가중치를 움직이면 오차가 줄어듭니다.\n\n기울기가 0에 가까우면 바닥(최솟값) 근처라는 뜻입니다." },
+      en: { t: "Gradient", b: "The collection of partial derivatives of the error with respect to each weight. It points **where the error rises fastest**, so moving the weights the opposite way lowers the error.\n\nA gradient near 0 means you are close to the bottom (a minimum)." },
+      try: { ko: "경사하강법 설명해줘", en: "explain gradient descent" }, rel: ["gd", "chain"] },
+    { id: "vanishing", re: /기울기\s*(소실|폭주|폭발)|그래디언트\s*(소실|폭주)|vanishing\s+gradients?|exploding\s+gradients?/i, fz: [],
+      ko: { t: "기울기 소실", b: "역전파로 기울기를 앞쪽 층으로 보낼 때 작은 값이 계속 곱해져서 **기울기가 거의 0이 되는 현상**입니다. 그러면 앞쪽 층은 학습이 거의 되지 않습니다. 시그모이드의 기울기는 최대 0.25라서 특히 잘 생깁니다.\n\nReLU 사용, 알맞은 가중치 초기화 등으로 줄입니다. 반대로 기울기가 너무 커지는 것은 '기울기 폭주'라고 합니다." },
+      en: { t: "Vanishing gradients", b: "When backpropagation multiplies many small numbers on the way to the early layers, **the gradient shrinks almost to 0** and those layers barely learn. It is common with sigmoid, whose slope is at most 0.25.\n\nReLU and good weight initialization reduce it. Gradients that grow too large are called exploding gradients." },
+      try: { ko: "relu로 XOR 학습해줘", en: "train XOR with relu" }, rel: ["relu", "init", "backprop"] },
+    { id: "softmax", re: /소프트\s*맥스|softmax/i, fz: [],
+      ko: { t: "소프트맥스", b: "여러 개의 출력 점수를 **합이 1인 확률**로 바꾸는 함수입니다. softmax(zᵢ) = e^(zᵢ) ÷ Σe^(zⱼ).\n\n고양이·개·새처럼 셋 이상 중 하나를 고르는 분류 문제의 출력층에 씁니다. 둘 중 하나를 고를 때는 시그모이드로 충분합니다." },
+      en: { t: "Softmax", b: "Turns several output scores into **probabilities that add up to 1**: softmax(zᵢ) = e^(zᵢ) ÷ Σe^(zⱼ).\n\nIt is used in the output layer when choosing one of three or more classes (cat, dog, bird). For two classes a sigmoid is enough." },
+      try: { ko: "시그모이드 설명해줘", en: "explain sigmoid" }, rel: ["sigmoid", "classify", "crossentropy"] },
+    { id: "crossentropy", re: /교차\s*엔트로피|크로스\s*엔트로피|cross[-\s]?entropy|log\s*loss|로그\s*손실/i, fz: [],
+      ko: { t: "교차 엔트로피", b: "분류 문제에서 쓰는 손실 함수입니다. 정답이 1인데 예측 확률이 낮으면 벌점이 아주 커집니다. 0/1 문제에서는 −[y·log p + (1 − y)·log(1 − p)] 입니다.\n\n이 챗봇은 계산을 단순하게 하려고 모든 문제에 평균제곱오차(MSE)를 씁니다." },
+      en: { t: "Cross-entropy", b: "The loss function for classification. If the answer is 1 but the predicted probability is low, the penalty becomes very large. For 0/1 problems it is −[y·log p + (1 − y)·log(1 − p)].\n\nTo keep things simple, this chatbot uses mean squared error (MSE) for every problem." },
+      try: { ko: "손실 함수 설명해줘", en: "explain loss function" }, rel: ["loss", "logistic", "softmax"] },
+    { id: "batch", re: /미니\s*배치|배치\s*(크기|사이즈|학습)?|mini-?batch|batch\s*size|\bbatch\b/i, fz: [],
+      ko: { t: "배치와 미니배치", b: "가중치를 한 번 고칠 때 **몇 개의 예제를 보고 고칠지**를 배치 크기라고 합니다.\n\n- 1개씩: 확률적 경사하강법(SGD) — 이 챗봇의 방식\n- 전부: 배치 경사하강법\n- 32개 정도씩: 미니배치 — 큰 데이터에서 가장 많이 씀" },
+      en: { t: "Batch and mini-batch", b: "The batch size is **how many examples are used for each weight update**.\n\n- One at a time: stochastic gradient descent (SGD), which this chatbot uses\n- All at once: batch gradient descent\n- Around 32 at a time: mini-batch, the most common choice for large data" },
+      try: { ko: "경사하강법 설명해줘", en: "explain gradient descent" }, rel: ["gd", "epoch"] },
+    { id: "optimizer", re: /옵티마이저|최적화\s*(기법|알고리즘|방법)|아담|\badam\b|rmsprop|모멘텀|momentum|optimi[sz]ers?/i, fz: [],
+      ko: { t: "옵티마이저", b: "기울기를 보고 **가중치를 어떻게 고칠지 정하는 방법**입니다.\n\n- SGD: 학습률 × 기울기만큼 고침 (이 챗봇의 방식)\n- 모멘텀: 이전에 움직이던 방향을 이어 가 더 빨리 내려감\n- Adam: 가중치마다 걸음 크기를 자동으로 조절해 가장 널리 씀" },
+      en: { t: "Optimizer", b: "The rule that decides **how to update the weights from the gradients**.\n\n- SGD: move by learning rate × gradient (this chatbot's method)\n- Momentum: keep some of the previous direction to descend faster\n- Adam: adapts the step size for each weight; the most widely used" },
+      try: { ko: "경사하강법 설명해줘", en: "explain gradient descent" }, rel: ["gd", "lr"] },
+    { id: "init", re: /가중치\s*초기화|초기화|xavier|자비에|he\s+initiali[sz]ation|initiali[sz]ation/i, fz: [],
+      ko: { t: "가중치 초기화", b: "학습을 시작할 때 가중치에 넣는 처음 값입니다. 모두 0으로 두면 뉴런들이 똑같이 배워서 의미가 없으므로 **작은 무작위 값**으로 시작합니다.\n\n이 챗봇은 층의 크기에 맞춰 범위를 정하는 **Xavier 초기화**(±√(6 ÷ (입력 수 + 출력 수)))를 씁니다. 그래서 같은 데이터로 학습해도 결과가 매번 조금씩 다릅니다." },
+      en: { t: "Weight initialization", b: "The starting values of the weights. If all were 0, every neuron would learn the same thing, so training starts from **small random values**.\n\nThis chatbot uses **Xavier initialization** (±√(6 ÷ (inputs + outputs))), which is why results vary slightly between runs on the same data." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["weight", "vanishing"] },
+    { id: "localmin", re: /국소\s*(최솟값|최소)|지역\s*(최솟값|최소)|전역\s*(최솟값|최소)|안장점|local\s+minim|global\s+minim|saddle\s+point/i, fz: [],
+      ko: { t: "국소 최솟값", b: "오차를 땅의 높이로 보면 골짜기가 여러 개 있을 수 있습니다. 경사하강법은 가까운 골짜기(**국소 최솟값**)에 멈춰서, 가장 깊은 골짜기(전역 최솟값)를 못 찾을 수 있습니다.\n\nXOR 학습이 가끔 4문제를 다 못 맞히는 이유 중 하나입니다. 다시 학습하면 처음 가중치가 달라져 대개 해결됩니다." },
+      en: { t: "Local minimum", b: "Think of the error as terrain with several valleys. Gradient descent can stop in a nearby valley (a **local minimum**) instead of the deepest one (the global minimum).\n\nIt is one reason XOR training sometimes misses a case. Training again starts from different weights and usually fixes it." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["gd", "init"] },
+    { id: "converge", re: /수렴|발산|converg|diverg/i, fz: [],
+      ko: { t: "수렴과 발산", b: "학습을 반복할수록 오차가 줄어 **일정한 작은 값에 가까워지는 것**을 수렴, 오히려 **점점 커져 폭주하는 것**을 발산이라고 합니다.\n\n발산은 대개 학습률이 너무 클 때 생깁니다. 이 챗봇은 오차가 지나치게 커지면 학습을 멈추고 학습률을 낮추라고 알려 줍니다." },
+      en: { t: "Convergence and divergence", b: "**Convergence** is when the loss settles toward a small stable value as training goes on; **divergence** is when it grows and blows up.\n\nDivergence usually means the learning rate is too large. This chatbot stops training when the loss explodes and suggests a lower learning rate." },
+      try: { ko: "XOR을 학습률 5로 학습해줘", en: "train XOR with learning rate 5" }, rel: ["lr", "loss"] },
+    { id: "dropout", re: /드롭\s*아웃|dropout/i, fz: [],
+      ko: { t: "드롭아웃", b: "학습할 때마다 은닉층 뉴런 일부를 **무작위로 잠시 꺼서**, 특정 뉴런에만 의존하지 않게 만드는 방법입니다. 과적합을 줄입니다.\n\n예측할 때는 모든 뉴런을 다시 켜고 씁니다." },
+      en: { t: "Dropout", b: "During training, **randomly switch off some hidden neurons** each time so the network cannot rely on any single one. It reduces overfitting.\n\nAll neurons are switched back on for prediction." },
+      try: { ko: "과적합 설명해줘", en: "explain overfitting" }, rel: ["overfit", "regularize"] },
+    { id: "earlystop", re: /조기\s*(종료|중단)|얼리\s*스톱|early\s*stopping/i, fz: [],
+      ko: { t: "조기 종료", b: "검증 데이터의 오차가 더 이상 줄지 않으면 **학습을 일찍 멈추는** 방법입니다. 더 학습하면 학습 데이터만 외우는 과적합이 시작되기 때문입니다.\n\n이 챗봇은 정해진 횟수만큼 학습하고, 오차가 폭주할 때만 일찍 멈춥니다." },
+      en: { t: "Early stopping", b: "**Stop training early** once the validation error stops improving, because further training starts memorizing the training data (overfitting).\n\nThis chatbot trains for a fixed number of epochs and only stops early when the loss explodes." },
+      try: { ko: "에포크 설명해줘", en: "explain epoch" }, rel: ["epoch", "overfit", "split"] },
+    { id: "hyper", re: /하이퍼\s*파라미터|초매개\s*변수|hyper-?param/i, fz: [],
+      ko: { t: "하이퍼파라미터", b: "학습 전에 **사람이 정하는 설정값**입니다. 학습률, 에포크 수, 은닉층 수, 뉴런 수, 활성화 함수가 여기에 속합니다. 반대로 가중치처럼 학습으로 정해지는 값은 파라미터라고 합니다.\n\n이 챗봇에서는 `은닉층 2개, 뉴런 8개, 학습률 0.1로 XOR 학습해줘`처럼 말로 정할 수 있습니다." },
+      en: { t: "Hyperparameters", b: "**Settings a person chooses before training**: learning rate, number of epochs, hidden layers, neurons, activation. Values learned during training, such as weights, are called parameters.\n\nHere you set them by talking, e.g. `train XOR with 2 hidden layers, 8 neurons, learning rate 0.1`." },
+      try: { ko: "은닉층 2개, 뉴런 8개, 학습률 0.1로 XOR 학습해줘", en: "train XOR with 2 hidden layers, 8 neurons, learning rate 0.1" }, rel: ["lr", "hidden", "epoch"] },
+    { id: "onehot", re: /원\s*-?\s*핫|one-?hot|범주형\s*(데이터|변수)|categorical\s+(data|variables?)/i, fz: [],
+      ko: { t: "원-핫 인코딩", b: "글자로 된 범주를 신경망이 쓸 수 있게 **하나만 1이고 나머지는 0인 숫자 묶음**으로 바꾸는 방법입니다. 예: 빨강 = [1, 0, 0], 초록 = [0, 1, 0], 파랑 = [0, 0, 1].\n\n빨강=1, 초록=2처럼 번호를 붙이면 '파랑이 빨강보다 크다'는 엉뚱한 순서가 생기기 때문에 이렇게 합니다." },
+      en: { t: "One-hot encoding", b: "Turns text categories into **number lists with a single 1 and the rest 0**, e.g. red = [1, 0, 0], green = [0, 1, 0], blue = [0, 0, 1].\n\nNumbering them 1, 2, 3 would invent a false order (blue 'bigger' than red), so one-hot is used instead." },
+      try: { ko: "분류 설명해줘", en: "explain classification" }, rel: ["classify", "softmax"] },
+    { id: "label", re: /레이블|라벨|정답\s*(데이터|값|레이블)|\blabels?\b|ground\s+truth/i, fz: [],
+      ko: { t: "레이블 (정답)", b: "학습 데이터의 각 예제에 붙어 있는 **정답**입니다. XOR 표에서 '정답 y' 열이 레이블입니다.\n\n신경망은 예측과 레이블의 차이를 줄이도록 학습합니다. 레이블이 있는 데이터로 배우는 것을 지도학습이라고 합니다." },
+      en: { t: "Label (target)", b: "The **correct answer** attached to each training example. In the XOR table, the 'target y' column holds the labels.\n\nThe network learns by shrinking the gap between its predictions and the labels. Learning from labelled data is supervised learning." },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["supervised", "variables"] },
+    { id: "classify", re: /분류|classif/i, fz: [],
+      ko: { t: "분류와 회귀", b: "**분류**는 정해진 종류 중 하나를 고르는 문제(스팸인지 아닌지, 0인지 1인지)이고, **회귀**는 숫자 값을 예측하는 문제(저항이 몇 kN인지)입니다.\n\nXOR·AND·OR은 분류, 섭씨→화씨 변환은 회귀입니다. 이 챗봇은 정답이 0과 1뿐이면 출력층에 시그모이드를, 아니면 값을 그대로 내보내는 출력층을 씁니다." },
+      en: { t: "Classification vs regression", b: "**Classification** picks one of fixed categories (spam or not, 0 or 1); **regression** predicts a number (resistance in kN).\n\nXOR, AND and OR are classification; Celsius→Fahrenheit is regression. This chatbot uses a sigmoid output when targets are only 0 and 1, and a plain linear output otherwise." },
+      try: { ko: "섭씨 화씨 신경망 학습해줘", en: "train celsius to fahrenheit" }, rel: ["logistic", "softmax", "regression"] },
+    { id: "supervised", re: /지도\s*학습|비지도|강화\s*학습|unsupervised|supervised|reinforcement\s+learning/i, fz: [],
+      ko: { t: "지도학습 · 비지도학습 · 강화학습", b: "- **지도학습**: 정답(레이블)이 있는 데이터로 배움. 회귀, 이 챗봇의 신경망\n- **비지도학습**: 정답 없이 데이터 속 무리나 구조를 찾음. 군집화\n- **강화학습**: 행동해 보고 받은 보상으로 배움. 게임, 로봇 제어" },
+      en: { t: "Supervised, unsupervised and reinforcement learning", b: "- **Supervised**: learns from data with answers (labels). Regression and this chatbot's network\n- **Unsupervised**: finds groups or structure without answers. Clustering\n- **Reinforcement**: learns from rewards for its actions. Games, robot control" },
+      try: { ko: "XOR 학습해줘", en: "train XOR" }, rel: ["label", "ai"] },
+    { id: "cnn", re: /합성곱|컨볼루션|\bcnn\b|convolution/i, fz: [],
+      ko: { t: "합성곱 신경망 (CNN)", b: "작은 필터를 이미지 위로 밀어 가며 **모서리·무늬 같은 부분 특징을 찾는** 신경망입니다. 이미지 인식에 주로 쓰며, 선체 표면 사진에서 균열을 찾는 연구에도 쓰입니다.\n\n이 챗봇의 신경망은 모든 뉴런이 연결된 다층 퍼셉트론으로, CNN은 아닙니다." },
+      en: { t: "Convolutional neural network (CNN)", b: "Slides small filters across an image to **detect local features such as edges and textures**. It is the standard for image recognition, including finding cracks in photos of ship hulls.\n\nThis chatbot's network is a fully connected MLP, not a CNN." },
+      try: { ko: "다층 퍼셉트론 설명해줘", en: "explain multilayer perceptron" }, rel: ["mlp", "rnn"] },
+    { id: "rnn", re: /순환\s*신경망|\brnn\b|\blstm\b|\bgru\b|recurrent/i, fz: [],
+      ko: { t: "순환 신경망 (RNN)", b: "앞 단계의 정보를 기억하면서 **순서가 있는 데이터**(시간에 따른 파고, 문장)를 처리하는 신경망입니다. 오래된 정보를 잊는 문제를 줄인 LSTM, GRU가 널리 쓰였습니다.\n\n요즘 언어 처리에는 트랜스포머가 더 많이 쓰입니다." },
+      en: { t: "Recurrent neural network (RNN)", b: "Processes **ordered data** (wave height over time, sentences) while remembering earlier steps. LSTM and GRU reduce its tendency to forget older information.\n\nFor language, transformers are now more common." },
+      try: { ko: "트랜스포머 설명해줘", en: "explain transformer" }, rel: ["transformer", "cnn"] },
+    { id: "transformer", re: /트랜스포머|어텐션|transformer|attention|\bgpt\b|\bllm\b|대형\s*언어\s*모델|거대\s*언어\s*모델|large\s+language\s+model/i, fz: [],
+      ko: { t: "트랜스포머와 대형 언어 모델", b: "**어텐션**(문장 속 어느 단어에 주목할지 계산)을 중심으로 만든 신경망 구조로, 2017년 논문 'Attention Is All You Need'에서 나왔습니다.\n\nGPT, Claude 같은 **대형 언어 모델(LLM)**이 이 구조를 씁니다. 이 챗봇의 AI 모드에서 OpenAI 모델이 대화를 이해하는 것도 이 기술 덕분입니다." },
+      en: { t: "Transformers and large language models", b: "A network architecture built around **attention** (working out which words to focus on), introduced in the 2017 paper 'Attention Is All You Need'.\n\n**Large language models (LLMs)** such as GPT and Claude use it, and so does the OpenAI model behind this chatbot's AI mode." },
+      try: { ko: "인공신경망 설명해줘", en: "explain neural network" }, rel: ["rnn", "nn", "ai"] },
+    { id: "uat", re: /범용\s*근사|보편\s*근사|universal\s+approximation/i, fz: [],
+      ko: { t: "범용 근사 정리", b: "은닉층이 하나뿐이어도 **뉴런이 충분히 많으면 어떤 연속 함수든 원하는 만큼 가깝게 흉내 낼 수 있다**는 정리입니다(시벤코 1989, 호르닉 1991).\n\n다만 뉴런이 몇 개 필요한지, 어떻게 그 가중치를 찾는지는 알려 주지 않습니다. 이 챗봇의 '곡선 (y = x²)' 예제가 이 성질을 보여 줍니다." },
+      en: { t: "Universal approximation theorem", b: "A network with even one hidden layer can **approximate any continuous function as closely as you like, given enough neurons** (Cybenko 1989, Hornik 1991).\n\nIt does not say how many neurons are needed or how to find the weights. This chatbot's 'curve (y = x²)' example shows the idea." },
+      try: { ko: "곡선 신경망 학습해줘", en: "train the curve example" }, rel: ["mlp", "hidden"] }
+  ];
+  KB.push(...KB_MORE);
+  // 더 구체적인 개념을 먼저 찾도록 순서를 정합니다 (예: "기울기 소실"은 "기울기"보다 먼저)
+  const KB_ORDER = ["xor", "gates", "logistic", "multiple", "nlls", "nonlinear", "mlp", "vanishing", "gd", "chain", "biasvar", "crossentropy", "rmse", "mae", "regularize", "linearize",
+    "linear", "poly", "exp", "log", "power", "normaleq", "lsq", "residual", "adjr2", "r2", "loss", "overfit", "underfit", "cv", "split", "collinear", "extrap", "corr", "coef", "slope",
+    "pvalue", "outlier", "scatter", "trendline", "variables", "stdev", "variance", "mean", "lr", "epoch", "batch", "earlystop", "hidden", "layers", "sigmoid", "softmax", "relu", "tanh",
+    "activation", "init", "weight", "neuron", "forward", "backprop", "optimizer", "gradient", "localmin", "converge", "dropout", "hyper", "normalize", "onehot", "label", "classify",
+    "supervised", "cnn", "rnn", "transformer", "uat", "ai", "nn", "regression"];
+  KB.sort((a, b) => KB_ORDER.indexOf(a.id) - KB_ORDER.indexOf(b.id));
+  const KB_BY_ID = Object.fromEntries(KB.map(e => [e.id, e]));
+  const EXPLAIN_STRONG = /뭐야|뭐냐|뭐니|뭐지|뭔가요|뭐예요|뭐에요|뭔데|뭔지|뭐임|무엇|무슨\s*(뜻|의미|말|개념)|어떤\s*(거|것)(야|인지|이야|예요|인가요)|이란|란\s|란\?|란$|뜻|의미|설명|개념|정의|원리|알려\s*(줘|줄래|주세요|주실)|가르쳐\s*(줘|줄래|주세요)|말해\s*(줘|줄래)|소개해|알고\s*싶|궁금|이해가\s*안|모르겠|헷갈|(?:^|\s)왜|어떻게\s*(작동|동작|돼|되|계산|구해|만들어|생겼)|차이|다른\s*점|공통점|장단점|what\s+is|what's|whats|what\s+are|what\s+does|what\s+do\s+you\s+mean|meaning\s+of|explain|define|definition|describe|how\s+does|how\s+do|\bwhy\b|difference|compared?\s+to|tell\s+me\s+about|overview\s+of|intro(duction)?\s+to|help\s+me\s+understand|don'?t\s+understand|confused|\beli5\b|in\s+simple\s+terms|pros\s+and\s+cons/i;
+  const ACTION_RE = /해\s*줘|해\s*봐|해\s*줄래|해\s*줄\s*수|해\s*주세요|해\s*주실|하자|할래|학습\s*시켜|시켜\s*(줘|봐)|돌려|그려|구해|계산해|만들어\s*(줘|봐|줄래|주세요)|풀어\s*(줘|봐|줄래|주세요)?|해결해|수행해|실행해|훈련해|\b(do|run|fit|train|use|try|plot|predict|build|make|solve|perform|execute|create)\b/i;
+  function explainIntent(tx, c) {
+    if (EXPLAIN_STRONG.test(tx)) return true;
+    return /[?？]\s*$/.test(tx) && !ACTION_RE.test(tx) && !c.ctx.dataset && !c.ctx.nn;
+  }
+  // "과적합", "R²" 처럼 개념 이름만 말했을 때 (계산할 데이터가 없을 때만)
+  function bareConcept(tx, c) {
+    if (c.ctx.dataset || c.ctx.nn || /\d{2,}|\d\s*[,\s]\s*\d/.test(tx) || (ACTION_RE.test(tx) && !EXPLAIN_STRONG.test(tx))) return false;
+    const w = words(tx.replace(/[?？!.]/g, " "));
+    return w.length > 0 && w.length <= 3 && KB.some(e => e.re.test(tx));
+  }
+  function kbFind(tx) {
+    const hits = [];
+    for (const e of KB) { if (e.re.test(tx)) { hits.push(e); if (hits.length >= 2) break; } }
+    if (!hits.length) for (const e of KB) { if (e.fz.some(w => fuzzyHas(tx, w))) { hits.push(e); break; } }
+    // 두 개념의 차이를 물을 때만 둘 다 보여 줍니다
+    return /차이|다른\s*점|비교|\bvs\b|versus|difference|compare/i.test(tx) ? hits.slice(0, 2) : hits.slice(0, 1);
+  }
+  function kbAnswer(entries, bot) {
+    const lang = settings.lang;
+    const text = entries.map(e => `### ${e[lang].t}\n\n${e[lang].b}`).join("\n\n---\n\n") + "\n\n" + r_("kbFooter");
+    const chips = [];
+    entries.forEach(e => {
+      chips.push(e.try[lang]);
+      (e.rel || []).slice(0, 2).forEach(id => { const r = KB_BY_ID[id]; if (r) chips.push(r_("explainChip", r[lang].t)); });
+    });
+    if (canWeb() && navigator.onLine !== false) chips.push(r_("searchChip", entries[0][lang].t));
+    bot.addText(text);
+    bot.addChips([...new Set(chips)].slice(0, 5));
+    return null;
+  }
+
+  // ④ 가벼운 대화
+  const CALL_ME = /^['"]?([A-Za-z가-힣][\w가-힣'-]{0,10})['"]?\s*(?:이)?라고\s*불러\s*(?:줘|주세요|줄래)?[.!]?$/;
+  function smallTalk(tx, name, hasResult) {
+    const s = tx.trim();
+    if (s.length > 30) return null;
+    if (/^(ㅋ{2,}|ㅎ{2,}|하하+|허허|크크+|키키+|lol|haha+|hehe+|lmao)[!.~ ]*$/i.test(s)) return r_("laugh");
+    if (/^(음+|흠+|으음+|글쎄(요)?|어\.{2,}|hmm+|um+|uh+|well)[.…~ ]*$/i.test(s)) return r_("hmm");
+    if (/^(몰라|몰라요|모르겠어(요)?|모르겠다|모르겠는데|잘\s*모르겠어(요)?|뭘\s*해야\s*할지\s*모르겠어(요)?|뭐\s*하지|뭐\s*해야\s*(돼|해)|뭐\s*할까|idk|i\s+don'?t\s+know|no\s+idea|not\s+sure|what\s+should\s+i\s+do)[.?!~ ]*$/i.test(s)) return r_("dunno");
+    if (!hasResult && /^(이게|이거|여기|이\s*사이트|이\s*앱)\s*(는|은)?\s*(뭐|무엇|뭐야|뭐예요|뭐하는|뭐\s*하는|무슨)|^what\s+is\s+this(\s+(site|app|thing))?\s*[?？]?$/i.test(s)) return r_("whoAmI");
+    if (/내\s*이름(이|은)?\s*(뭐|무엇|기억)|what('s|\s+is)\s+my\s+name|do\s+you\s+know\s+my\s+name/i.test(s)) return r_("myName", name);
+    if (/(너|넌|당신)\s*(는|은)?\s*(누구|뭐|무엇)|너의?\s*이름|네\s*이름|정체가|자기\s*소개|who\s+are\s+you|what\s+are\s+you|your\s+name|introduce\s+yourself/i.test(s)) return r_("whoAmI");
+    if (/고마워|고맙|감사(해|합니다|요)|땡큐|ㄱㅅ|thank|\bthx\b|\bty\b/i.test(s)) return r_("thanks");
+    if (/잘\s*가|안녕히|바이바이|^바이|잘\s*있어|수고(했|하셨|해)|다음에\s*(봐|만나)|잘\s*자|\bbye\b|see\s+you|good\s*night/i.test(s)) return r_("bye");
+    if (/잘\s*지내|기분\s*(이)?\s*어때|어떻게\s*지내|how\s+are\s+you|how's\s+it\s+going|what'?s\s+up/i.test(s)) return r_("howAreYou");
+    if (/^(응|어|네|넵|예|ㅇㅇ|ㅇㅋ|오케이|알겠어|알겠습니다|알았어|그래|좋아|ok|okay|yes|yep|sure|got\s+it|alright)[!.~ ]*$/i.test(s)) return r_("ack");
+    if (/^(와|우와|오+)?\s*(잘\s*했(어|네|다)?|최고(야|다|네)?|대단(해|하다|하네)|멋져|똑똑(해|하네)|훌륭(해|하다)|짱|good\s+job|great|awesome|nice|cool|amazing|well\s+done)[!.~ ]*$/i.test(s)) return r_("praise");
+    return null;
+  }
+
+  // ⑤ 비슷한 명령 추천 (버튼)
+  const INTENTS = [
+    { keys: ["회귀", "모델", "그래프", "데이터", "분석", "추세", "관계", "직선", "곡선", "regression", "model", "graph", "data", "trend", "line", "curve", "fit"], ko: "가장 잘 맞는 회귀 모델 찾아줘", en: "find the best regression model" },
+    { keys: ["예측", "얼마", "예상", "predict", "estimate", "forecast"], ko: "x가 10일 때 예측해줘", en: "predict when x is 10" },
+    { keys: ["신경망", "학습", "뉴런", "인공지능", "훈련", "퍼셉트론", "xor", "neural", "train", "learn", "network", "ai"], ko: "XOR 학습해줘", en: "train XOR" },
+    { keys: ["뜻", "개념", "설명", "원리", "의미", "정의", "공부", "explain", "meaning", "concept", "define", "study"], ko: "선형회귀가 뭐야?", en: "what is linear regression?" },
+    { keys: ["파일", "문서", "요약", "pdf", "엑셀", "file", "document", "summary", "summarize"], ko: "이 파일 요약해줘", en: "summarize this file" },
+    { keys: ["기억", "메모", "remember", "memo", "note"], ko: "뭘 기억하고 있어?", en: "what do you remember?" },
+    { keys: ["지난", "이전", "예전", "last", "previous", "before"], ko: "지난번에 뭐 했지?", en: "what did we do last time?" },
+    { keys: ["도움", "사용법", "방법", "명령", "help", "how", "command"], ko: "도움말", en: "help" }
+  ];
+  function suggestFor(tx) {
+    const scored = INTENTS.map((it, i) => ({ it, i, s: it.keys.filter(k => fuzzyHas(tx, k)).length })).filter(x => x.s > 0).sort((a, b) => b.s - a.s || a.i - b.i);
+    const picks = scored.map(x => x.it);
+    [0, 2, 3, 7].forEach(i => { if (picks.length < 4 && !picks.includes(INTENTS[i])) picks.push(INTENTS[i]); });
+    return picks.slice(0, 4).map(it => it[settings.lang]);
+  }
 
   // 첨부 파일 안내 (기본 모드)
   function fileReport(files, bot) {
@@ -2232,7 +2793,7 @@
     return FILE_REF.test(tx) || ASK.test(tx);
   }
   // 기본 모드에서 파일에 대한 질문에 답하기
-  function fileAnswer(c, tx, cx, cfiles) {
+  function fileAnswer(c, tx, cx, cfiles, allowNull) {
     const low = tx.toLowerCase();
     const named = cfiles.filter(f => { const n = f.name.toLowerCase(), base = n.replace(/\.[^.]+$/, ""); return low.includes(n) || (base.length >= 3 && low.includes(base)); });
     const targets = named.length ? named : cfiles;
@@ -2250,14 +2811,354 @@
       return out.join("\n\n") + (useAI() ? "" : "\n\n" + r_("qaAIHint"));
     }
     const hits = searchFiles(targets, tx, 4);
-    if (!hits.length) return canWeb() ? null : r_("qaNone", fileCardSpec(targets[0]).keywords);
+    if (!hits.length) return canWeb() || allowNull ? null : r_("qaNone", fileCardSpec(targets[0]).keywords);
     const best = highlight(snippet(hits[0].text, tx, 400), tx);
     const more = hits.slice(1).filter(h => h.score >= hits[0].score * 0.35).map(h => ({ snip: highlight(snippet(h.text, tx), tx), src: srcLabel(h) }));
     return r_("qaAnswer", best, srcLabel(hits[0]), more) + (useAI() ? "" : "\n\n" + r_("qaAIHint"));
   }
 
+  /* =================================================================
+     11-4. 더 다양한 질문 · A wider range of questions
+     ① 이름이 붙은 데이터  ② 방금 결과에 대한 질문  ③ 설정만 바꿔 다시 학습
+     ④ 자주 묻는 질문      ⑤ 무작위 데이터        ⑥ 언어·새 대화 같은 화면 명령
+     ================================================================= */
+  const KO_ = () => settings.lang === "ko";
+  // 받침에 맞는 조사: 온도를 / 저항을, XOR을 / AND를
+  function josa(w, withB, without) {
+    const ch = String(w || "").trim().slice(-1), code = ch.charCodeAt(0);
+    if (code >= 0xAC00 && code <= 0xD7A3) return w + ((code - 0xAC00) % 28 ? withB : without);
+    return w + (/[lmnr0136789]$/i.test(ch) ? withB : without);
+  }
+
+  // ① "온도 1 2 3 4 5에 따라 저항이 10 12 15 19 24" → x = 온도, y = 저항
+  function parseXYLoose(tx) {
+    const s = String(tx || "");
+    const runs = [...s.matchAll(/-?\d+(?:\.\d+)?(?:\s*[,，、\s]\s*-?\d+(?:\.\d+)?){2,}/g)];
+    if (runs.length !== 2) return null;
+    const x = nums(runs[0][0]), y = nums(runs[1][0]);
+    if (x.length !== y.length || x.length < 3) return null;
+    const STOP = /^(x|y|그리고|때|따라|일때|and|then|when|is|are|was|were|of)$/i;
+    const nameBefore = i => {
+      const m = s.slice(0, runs[i].index).match(/([A-Za-z가-힣][A-Za-z가-힣_]*)\s*(?:값|데이터|values?)?\s*(?:[:=]|is|are|was|were|of)?\s*[\[(]?\s*$/i);
+      if (!m) return "";
+      const w = m[1].replace(/(은|는|이|가|을|를|의|값)$/, "");
+      return STOP.test(w) || w.length > 12 ? "" : w;
+    };
+    const names = { x: nameBefore(0), y: nameBefore(1) };
+    return { x, y, names: names.x && names.y ? names : null };
+  }
+  const getXY = tx => parseXY(tx) || parseXYLoose(tx);
+
+  // ② 방금 나온 결과에 대한 질문: "기울기가 얼마야?", "몇 개 맞췄어?", "오차는?"
+  const RQ_METRIC = [
+    ["why", /왜.*(제일|가장|골랐|선택|좋|그\s*모델|이\s*모델|뽑)|why.*(best|chose|choose|pick|that\s+model|this\s+model)|고른\s*(이유|근거)/i],
+    ["slope", /기울기|slope/i],
+    ["intercept", /절편|intercept/i],
+    ["adj", /수정\s*(된\s*)?R|adjusted/i],
+    ["r2", /R\s*²|R\s*\^?\s*2(?!\d)|R\s*제곱|알\s*스퀘어|결정\s*계수|설명력|r[\s-]?squared/i],
+    ["rmse", /RMSE|평균\s*오차|오차|에러|빗나|\berrors?\b|\bloss\b|손실/i],
+    ["eq", /(^|[^가-힣])식|공식|방정식|수식|함수식|equation|formula/i],
+    ["acc", /정확(도|해|한|하|히)?|몇\s*(개|문제)|맞(췄|혔|힌|춘|았|은)|틀(렸|린)|accura|correct|how\s+many.*right|score|성능|performance|how\s+good|how\s+well/i],
+    ["model", /어떤\s*모델|무슨\s*모델|모델\s*(은|이|뭐|이름)|which\s+model|what\s+model/i],
+    ["struct", /구조|층\s*(은|이|몇)|architecture|structure|how\s+many\s+layers/i],
+    ["lr", /학습률|learning\s*rate/i],
+    ["epochs", /에포크|반복\s*(횟수|몇|은|이)|몇\s*번\s*(학습|반복)|epochs?/i],
+    ["act", /활성화\s*함수\s*(는|은|뭐|뭘|무엇)|어떤\s*활성화|which\s+activation|what\s+activation/i],
+    ["summary", /결과\s*(어때|는|가|좀|요약|정리|알려|설명|보여)|어떻게\s*(나왔|됐|돼)|^어때\s*[?？]*$|how\s+did\s+it\s+go|how('s|\s+is|\s+was)\s+(it|the\s+result)|^results?\s*[?？]*$|이게\s*뭐|이거\s*뭐|what\s+is\s+this|방금\s*(뭐|무엇|한|했|그거)|아까\s*(뭐|한|했)|what\s+did\s+(you|we)\s+just|what\s+just\s+happened|요약해|summar(y|ize)/i]
+  ];
+  const RQ_ASK = /얼마|몇|나왔|어때|어떻게|값|수치|알려|보여|말해|뭐|무엇|이야|야\s*[?？]|니|나요|가요|[?？]|what|how|which|tell|show|give/i;
+  const RQ_DEFINE = /뜻|의미|개념|정의|원리|이란|란\s|란$|란[?？]|meaning|define|definition|concept|in\s+general|일반적으로|보통/i;
+  const NN_KEYS = ["acc", "struct", "lr", "epochs", "act"], REG_KEYS = ["slope", "intercept", "adj", "r2", "eq", "model", "why"];
+  function resultQuestion(tx, c) {
+    if (!c.ctx.last || tx.length > 60 || getXY(tx) || parseNNData(tx)) return null;
+    if (RQ_DEFINE.test(tx) || (/공식|formula/i.test(tx) && /회귀|regression|신경망|neural|최소\s*제곱/i.test(tx))) return null;
+    if (/바꿔|바꾸|다시|변경|늘려|줄여|돌려|학습\s*시켜|저장|올려|노션|깃허브|notion|github|save|change|switch|again|instead|retrain|re-?run|\d[^?？]*(으로|로)(\s|$)/i.test(tx)) return null;
+    let hits = RQ_METRIC.filter(([, re]) => re.test(tx)).map(([k]) => k);
+    if (!hits.length) return null;
+    if (!RQ_ASK.test(tx) && tx.length > 8) return null;
+    // "어떤 모델이 제일 나아?"는 다섯 모델을 다시 비교하는 편이 낫습니다
+    if (hits.includes("model") && !hits.includes("why") && /제일|가장|best|나은|나아|추천|더\s*잘|better/i.test(tx)) return null;
+    const hasReg = !!c.ctx.dataset, hasNN = !!c.ctx.nn, lastKind = c.ctx.last.kind;
+    hits = hits.filter(k => (NN_KEYS.includes(k) ? hasNN || (k === "acc" && hasReg) : REG_KEYS.includes(k) ? hasReg : true));
+    return hits.length ? hits.slice(0, 3) : null;
+  }
+  function regNow(c) {
+    const d = c.ctx.dataset;
+    if (!d) return null;
+    const L = c.ctx.lastReg || (c.ctx.last && c.ctx.last.kind === "reg" ? c.ctx.last : { model: "all", degree: 2 });
+    const degree = L.degree || 2;
+    const { res, best } = regAll(d.x, d.y, degree);
+    const sel = L.model && res[L.model] && !res[L.model].error ? L.model : best || "linear";
+    return { res, best, sel, r: res[sel], degree, d };
+  }
+  function answerReg(k, c) {
+    const R0 = regNow(c);
+    if (!R0) return "";
+    const { res, best, sel, r, d } = R0, ko = KO_(), lin = res.linear;
+    const notLin = sel !== "linear" ? (ko ? `\n\n(지금 고른 모델은 ${r.name}이라 기울기가 x마다 달라집니다. 위 값은 같은 데이터에 직선을 맞췄을 때의 값입니다.)` : `\n\n(The current model is ${r.name}, whose slope changes with x. This value is for a straight line fitted to the same data.)`) : "";
+    switch (k) {
+      case "slope": {
+        const s = lin.coef ? lin.coef.slope : NaN;
+        return (ko ? `**기울기는 ${fmt(s)}**입니다. x가 1 늘 때 y가 약 ${fmt(Math.abs(s))}씩 ${s >= 0 ? "늘어납니다" : "줄어듭니다"}.` : `**The slope is ${fmt(s)}**: y ${s >= 0 ? "rises" : "falls"} by about ${fmt(Math.abs(s))} for each 1 increase in x.`) + notLin;
+      }
+      case "intercept": {
+        const b = lin.coef ? lin.coef.intercept : NaN;
+        return (ko ? `**절편은 ${fmt(b)}**입니다. x가 0일 때 예상되는 y 값입니다.` : `**The intercept is ${fmt(b)}**: the predicted y when x is 0.`) + notLin;
+      }
+      case "r2": case "acc":
+        return ko ? `${r.name} 모델의 **R²는 ${fmt(r.r2)}**입니다 → ${r2Words(r.r2)}\n\ny가 변하는 정도의 약 ${Math.max(0, Math.round(r.r2 * 100))}%를 식이 설명한다는 뜻입니다. 평균적으로 빗나가는 정도(RMSE)는 ${fmt(r.rmse)}입니다.`
+                  : `The ${r.name} model has **R² = ${fmt(r.r2)}**: it ${r2Words(r.r2)}\n\nThe equation explains about ${Math.max(0, Math.round(r.r2 * 100))}% of the variation in y. The average miss (RMSE) is ${fmt(r.rmse)}.`;
+      case "adj":
+        return ko ? `**수정 R²는 ${fmt(r.adj)}**입니다 (R²는 ${fmt(r.r2)}). 식의 항이 많을수록 감점하는 R²라서, 모델끼리 비교할 때 이 값을 씁니다.` : `**Adjusted R² is ${fmt(r.adj)}** (R² is ${fmt(r.r2)}). It penalises extra terms, so it is the fair way to compare models.`;
+      case "rmse":
+        return ko ? `**RMSE는 ${fmt(r.rmse)}**입니다. 예측이 실제 y에서 평균적으로 ±${fmt(r.rmse)}쯤 빗나간다는 뜻이고, y와 같은 단위입니다.` : `**RMSE is ${fmt(r.rmse)}**: predictions miss the real y by about ±${fmt(r.rmse)} on average, in the same units as y.`;
+      case "eq":
+        return ko ? `지금 모델(**${r.name}**)의 식은 \`${r.eq}\`입니다.` : `The current model (**${r.name}**) is \`${r.eq}\`.`;
+      case "model":
+        return (ko ? `지금 고른 모델은 **${r.name}**입니다.` : `The current model is **${r.name}**.`) + (best && best !== sel ? (ko ? ` 수정 R²로 보면 가장 잘 맞는 모델은 **${res[best].name}**입니다.` : ` By adjusted R², the best fit is **${res[best].name}**.`) : "");
+      case "why": {
+        const rank = REG_ORDER.filter(x => !res[x].error).sort((a, b) => res[b].adj - res[a].adj);
+        const rows = rank.map((x, i) => `| ${i + 1} | ${res[x].name}${x === best ? " 🥇" : ""} | ${fmt(res[x].r2)} | ${fmt(res[x].adj)} | ${fmt(res[x].rmse)} |`).join("\n");
+        const head = ko ? `| 순위 | 모델 | R² | 수정 R² | RMSE |\n|---|---|---|---|---|\n` : `| Rank | Model | R² | Adj. R² | RMSE |\n|---|---|---|---|---|\n`;
+        const pre = ko ? `**${res[best].name}**의 **수정 R²가 가장 높아서**입니다. R²만 보면 항이 많은 복잡한 식이 늘 유리하기 때문에, 항이 많을수록 감점하는 수정 R²로 골랐습니다.` : `**${res[best].name}** has the **highest adjusted R²**. Plain R² always favours more complex equations, so the choice uses adjusted R², which penalises extra terms.`;
+        const forced = sel !== best ? (ko ? `\n\n지금 화면의 모델(${r.name})은 직접 고르신 것입니다.` : `\n\nThe model on screen (${r.name}) is the one you asked for.`) : "";
+        return `${pre}\n\n${head}${rows}${forced}`;
+      }
+      case "summary":
+        return ko ? `방금 **${d.x.length}개의 점**으로 **${r.name}** 회귀를 했습니다.\n\n- 식: \`${r.eq}\`\n- R²: ${fmt(r.r2)} → ${r2Words(r.r2)}\n- RMSE(평균적으로 빗나간 정도): ${fmt(r.rmse)}`
+                  : `I just fitted **${r.name}** regression to **${d.x.length} points**.\n\n- Equation: \`${r.eq}\`\n- R²: ${fmt(r.r2)} → it ${r2Words(r.r2)}\n- RMSE (average miss): ${fmt(r.rmse)}`;
+    }
+    return "";
+  }
+  function answerNN(k, c) {
+    const m = c.ctx.nn, D = c.ctx.nnData;
+    if (!m || !D) return "";
+    const ko = KO_(), ev = nnEvaluate(m, D.inputs, D.outputs), name = dataLabel(D) || t("ownData", D.inputs.length);
+    const pct = Math.round(ev.correct / ev.total * 100);
+    switch (k) {
+      case "acc":
+        return ko ? `**${ev.total}문제 중 ${ev.correct}문제**를 맞혔습니다 (정확도 ${pct}%).${m.binaryOut ? " 0.5보다 크면 1, 작으면 0으로 판정했습니다." : " 정답과 5% 이내로 가까우면 맞은 것으로 봤습니다."}`
+                  : `Got **${ev.correct} of ${ev.total}** right (${pct}% accuracy).${m.binaryOut ? " Outputs above 0.5 count as 1, below as 0." : " A prediction within 5% of the target counts as right."}`;
+      case "rmse":
+        return ko ? `최종 오차(손실)는 **${fmt(m.finalLoss)}**입니다. 0에 가까울수록 예측이 정답에 가깝습니다.` : `The final loss is **${fmt(m.finalLoss)}**. The closer to 0, the closer the predictions are to the targets.`;
+      case "struct":
+        return ko ? `구조는 **${archText(m)}**입니다. 은닉층 ${m.sizes.length - 2}개, 활성화 함수 ${ACT[m.act].name()}.` : `The structure is **${archText(m)}**: ${m.sizes.length - 2} hidden layer(s), ${ACT[m.act].name()} activation.`;
+      case "lr": return ko ? `학습률은 **${m.lr}**입니다.` : `The learning rate is **${m.lr}**.`;
+      case "epochs": return ko ? `**${(m.epochs || 0).toLocaleString("ko-KR")}번** 반복해서 학습했습니다.` : `It trained for **${(m.epochs || 0).toLocaleString("en-US")} epochs**.`;
+      case "act": return ko ? `은닉층의 활성화 함수는 **${ACT[m.act].name()}**입니다.` : `The hidden layers use **${ACT[m.act].name()}**.`;
+      case "summary":
+        return ko ? `방금 **${name}** 데이터로 인공신경망을 학습했습니다.\n\n- 구조: ${archText(m)} · ${ACT[m.act].name()} · 학습률 ${m.lr}\n- ${(m.epochs || 0).toLocaleString("ko-KR")}번 반복, 최종 오차 ${fmt(m.finalLoss)}\n- **${ev.total}문제 중 ${ev.correct}문제** 정답`
+                  : `I just trained a neural network on **${name}**.\n\n- Structure: ${archText(m)} · ${ACT[m.act].name()} · learning rate ${m.lr}\n- ${(m.epochs || 0).toLocaleString("en-US")} epochs, final loss ${fmt(m.finalLoss)}\n- **${ev.correct} of ${ev.total}** right`;
+    }
+    return "";
+  }
+  function answerResult(hits, c, bot) {
+    const lastKind = c.ctx.last.kind, out = [];
+    hits.forEach(k => {
+      const useNN = NN_KEYS.includes(k) ? !!c.ctx.nn && !(k === "acc" && lastKind === "reg") : REG_KEYS.includes(k) ? false : lastKind === "nn";
+      const s = useNN ? answerNN(k, c) : answerReg(k, c);
+      if (s && !out.includes(s)) out.push(s);
+    });
+    if (!out.length) return false;
+    bot.addText(out.join("\n\n"));
+    const ko = KO_();
+    if (lastKind === "nn") {
+      const k = c.ctx.nn.sizes[0];
+      bot.addChips(ko ? [k === 2 ? "1 0 넣으면?" : "5 넣으면?", "은닉층 없이 다시 학습해줘", "학습률 0.1로 다시"] : [k === 2 ? "what about 1 0?" : "what about 5?", "train again without a hidden layer", "learning rate 0.1 again"]);
+    } else bot.addChips(ko ? ["x가 10일 때 예측해줘", "왜 그 모델이 제일 좋아?", "가장 잘 맞는 모델 찾아줘"] : ["predict when x is 10", "why is that model the best?", "find the best model"]);
+    return true;
+  }
+
+  // ③ 신경망 설정만 바꿔 다시 학습: "학습률 0.1로 다시", "뉴런 늘려", "더 오래 학습해"
+  const NN_PARAM = /은닉\s*층?|히든|중간\s*층|레이어|뉴런|노드|유닛|학습률|학습\s*속도|러닝\s*레이트|에포크|반복|활성화|시그모이드|로지스틱|relu|렐루|tanh|hidden|layers?|neurons?|nodes?|units?|learning\s*rate|\blr\b|sigmoid|activation|epochs?|iterations?|더\s*(많이|오래)\s*(학습|훈련|반복)|longer|more\s+training/i;
+  const NN_CHANGE = /\d|바꿔|바꾸|변경|다시|으로|로\s*(해|돌려|학습|훈련|바꿔|다시)|로$|늘려|늘리|줄여|줄이|더\s*(많이|오래|크게|작게|적게)|없이|빼고|change|switch|\bset\b|again|instead|increase|decrease|\bmore\b|fewer|\bless\b|without|longer|\buse\b|\btry\b/i;
+  function nnFollowUp(tx, c) {
+    if (!NN_PARAM.test(tx) || !NN_CHANGE.test(tx)) return false;
+    if (RQ_DEFINE.test(tx) || /뭐야|뭐냐|뭐지|왜|크면|작으면|몇\s*(개|번)?(가|이)?\s*(적당|좋)|why|what\s+(is|are|does)|how\s+many/i.test(tx)) return false;
+    return true;
+  }
+  function nnRelative(tx, prev, opt) {
+    const more = /늘려|늘리|더\s*(많이|크게)|increase|\bmore\b/i, less = /줄여|줄이|더\s*(적게|작게)|decrease|fewer|\bless\b/i;
+    if (opt.epochs == null && /더\s*(많이|오래)\s*(학습|훈련|반복)?|longer|more\s+(training|epochs)|에포크.*(늘|더)|epochs?.*(more|increase)/i.test(tx)) opt.epochs = Math.min(50000, (prev.epochs || 5000) * 2);
+    if (opt.epochs == null && /에포크.*(줄|덜)|epochs?.*(less|fewer|decrease)|덜\s*(학습|반복)/i.test(tx)) opt.epochs = Math.max(100, Math.round((prev.epochs || 5000) / 2));
+    if (opt.neurons == null && /뉴런|노드|유닛|neurons?|nodes?|units?/i.test(tx)) { if (more.test(tx)) opt.neurons = Math.min(64, (prev.neurons || 4) * 2); else if (less.test(tx)) opt.neurons = Math.max(1, Math.round((prev.neurons || 4) / 2)); }
+    if (opt.hidden_layers == null && /은닉|층|레이어|hidden|layers?/i.test(tx)) { if (more.test(tx)) opt.hidden_layers = Math.min(5, (prev.hidden_layers ?? 1) + 1); else if (less.test(tx)) opt.hidden_layers = Math.max(0, (prev.hidden_layers ?? 1) - 1); }
+    if (opt.learning_rate == null && /학습률|learning\s*rate|\blr\b/i.test(tx)) { if (more.test(tx)) opt.learning_rate = +(prev.learning_rate * 2).toPrecision(3); else if (less.test(tx)) opt.learning_rate = +(prev.learning_rate / 2).toPrecision(3); }
+    return opt;
+  }
+
+  // ④ 자주 묻는 질문 — 개념 하나가 아니라 "비교·방법·이유"를 묻는 말
+  const FAQ = [
+    { id: "linvsnon", re: tx => /(?:^|[^비])선형|(?<!non[\s-]?)linear/i.test(tx) && /비\s*선형|non[\s-]*linear|곡선\s*회귀/i.test(tx) && /차이|다른|다르|비교|\bvs\b|versus|differ|compare|뭐가\s*달|어떻게\s*달|구분/i.test(tx),
+      ko: { t: "선형 회귀 vs 비선형 회귀", b: "| | 선형 회귀 | 비선형 회귀 |\n|---|---|---|\n| 모양 | 직선 ŷ = ax + b | 곡선 (다항식, 지수, 로그, 거듭제곱) |\n| 장점 | 단순하고 해석이 쉬움 (기울기 = x가 1 늘 때 y의 변화) | 휘어진 관계를 정확하게 나타냄 |\n| 단점 | 휘어진 데이터에는 안 맞음 | 식이 복잡하고, 차수가 높으면 과적합 위험 |\n| 이럴 때 | 산점도가 거의 일직선일 때 | 점들이 휘거나, 갈수록 빨라지거나, 점점 완만해질 때 |\n\n먼저 산점도를 보고, 둘 다 맞춘 뒤 **수정 R²**로 비교하는 것이 가장 확실합니다." },
+      en: { t: "Linear vs nonlinear regression", b: "| | Linear | Nonlinear |\n|---|---|---|\n| Shape | Straight line ŷ = ax + b | Curve (polynomial, exponential, log, power) |\n| Strength | Simple and easy to interpret (slope = change in y per 1 of x) | Captures curved relationships accurately |\n| Weakness | Misses curved data | More complex; high degrees risk overfitting |\n| Use when | The scatter plot is nearly straight | Points bend, speed up, or level off |\n\nThe safest approach is to look at the scatter plot, fit both, and compare them with **adjusted R²**." },
+      try: { ko: ["회귀 예제 전부 보여줘", "비선형 회귀가 뭐야?"], en: ["show me the regression samples", "what is nonlinear regression?"] } },
+    { id: "regvsnn", re: tx => /회귀|regression/i.test(tx) && /신경망|뉴럴|딥\s*러닝|neural|deep\s*learning/i.test(tx) && /차이|다른|다르|비교|\bvs\b|versus|differ|compare|뭐가\s*(더\s*)?(좋|나|낫)|어느\s*(게|것|쪽)|언제|which|better|when/i.test(tx),
+      ko: { t: "회귀 분석 vs 인공신경망", b: "| | 회귀 분석 | 인공신경망 |\n|---|---|---|\n| 결과 | 식 하나 (ŷ = 9.1x − 15) | 가중치 수십~수천 개 |\n| 해석 | 쉬움 — 계수마다 뜻이 있음 | 어려움 — '블랙박스'에 가까움 |\n| 필요한 데이터 | 적어도 됨 (몇 개~수십 개) | 많이 필요 |\n| 잘하는 일 | 관계의 모양을 알 때 | 모양을 모르는 복잡한 관계, 입력이 여러 개, 분류(XOR) |\n| 계산 | 공식으로 한 번에 | 수천 번 반복 학습 |\n\n어느 쪽이 더 좋다기보다 **목적에 따라** 고릅니다. 데이터가 적고 결과를 식으로 설명해야 하면(실험 보고서) 회귀, 데이터가 많고 관계가 복잡하면 신경망이 유리합니다. 사실 은닉층이 없고 출력을 그대로 내보내는 신경망은 선형 회귀와 같습니다." },
+      en: { t: "Regression vs neural networks", b: "| | Regression | Neural network |\n|---|---|---|\n| Result | One equation (ŷ = 9.1x − 15) | Tens to thousands of weights |\n| Interpretation | Easy: each coefficient means something | Hard: closer to a 'black box' |\n| Data needed | Little (a few to dozens of points) | A lot |\n| Good at | Relationships whose shape you know | Complex unknown shapes, many inputs, classification (XOR) |\n| Computation | Solved in one step by formula | Thousands of training passes |\n\nNeither is simply better; **choose by purpose**. With little data and a need to explain the result as an equation (a lab report), use regression. With lots of data and a complex relationship, a neural network has the edge. In fact, a network with no hidden layer and a plain output is the same as linear regression." },
+      try: { ko: ["예제 전부 보여줘", "은닉층 없이 XOR 학습해줘"], en: ["show me all the samples", "train XOR without a hidden layer"] } },
+    { id: "whennon", re: tx => (/(언제|어떤\s*경우|어떨\s*때|when).*(비\s*선형|곡선|nonlinear|curve)|(비\s*선형|곡선|nonlinear).*(언제|써야|쓰는\s*경우|when|should)/i.test(tx)) || /어떤\s*(회귀\s*)?모델(을|를)?\s*(골라|고르|선택|써야|쓰면|써)|모델\s*(고르는|선택하는)\s*(법|방법|기준)|how\s+(do\s+i|to|should\s+i)\s+(choose|pick|select)\s+(a\s+|the\s+)?(regression\s+)?model|which\s+model\s+should/i.test(tx),
+      ko: { t: "어떤 회귀 모델을 골라야 하나요?", b: "1. **산점도를 봅니다.** 거의 일직선이면 선형, 휘어 있으면 비선형 후보입니다.\n2. **모양으로 후보를 고릅니다.**\n   - 포물선처럼 한 번 꺾임 → 2차 다항식\n   - 갈수록 빠르게 늘거나 줄어듦 (인구 증가, 방사성 붕괴) → 지수\n   - 처음엔 빠르다가 점점 완만해짐 (포화) → 로그\n   - 비율로 커짐 (넓이–길이, 선박 저항–속도 같은 물리 법칙) → 거듭제곱\n3. **모두 맞춘 뒤** 수정 R²가 높고 RMSE가 작은 것을 고릅니다.\n4. **이론이 있으면** 이론이 정한 모양을 먼저 씁니다.\n\n직선을 맞췄는데 잔차가 U자처럼 규칙적인 무늬를 보이면 곡선이 필요하다는 신호입니다." },
+      en: { t: "Which regression model should I pick?", b: "1. **Look at the scatter plot.** Nearly straight → linear; bent → nonlinear candidates.\n2. **Match the shape.**\n   - One bend like a parabola → 2nd-degree polynomial\n   - Grows or shrinks ever faster (population, radioactive decay) → exponential\n   - Fast at first, then levelling off (saturation) → logarithmic\n   - Scales by ratio (area vs length, ship resistance vs speed) → power\n3. **Fit them all** and pick the highest adjusted R² with a small RMSE.\n4. **If theory gives a shape**, prefer it.\n\nIf a straight line leaves residuals with a regular pattern (like a U), you need a curve." },
+      try: { ko: ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 가장 잘 맞는 모델 찾아줘", "잔차가 뭐야?"], en: ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 find the best model", "what is a residual?"] } },
+    { id: "highr2", re: tx => /R\s*²|R\s*\^?\s*2(?!\d)|R\s*제곱|알\s*스퀘어|결정\s*계수|r[\s-]?squared/i.test(tx) && /높으면|높다고|높은데|무조건|항상|믿어도|믿을|좋은\s*(거|건|것|모델)|좋은거|1이면|1이\s*나오면|always|high(er)?\s+(is|means|r)|enough|trust|guarantee/i.test(tx),
+      ko: { t: "R²가 높으면 무조건 좋은 모델인가요?", b: "아닙니다. 다음을 함께 봐야 합니다.\n\n- **과적합:** 점이 n개면 (n−1)차 다항식은 모든 점을 지나 R² = 1이 되지만, 점 사이와 범위 밖에서는 엉뚱하게 예측합니다. 그래서 항이 많을수록 감점하는 **수정 R²**로 비교합니다.\n- **범위 밖 예측(외삽):** R²는 가진 데이터 범위 안에서의 성적일 뿐입니다.\n- **잔차의 모양:** R²가 높아도 잔차가 규칙적인 무늬를 보이면 식의 모양이 틀렸을 수 있습니다.\n- **분야마다 기준이 다릅니다:** 물리 실험은 0.99 이상이 흔하고, 사람이나 사회 데이터는 0.5도 의미가 있습니다." },
+      en: { t: "Does a high R² always mean a good model?", b: "No. Check these too:\n\n- **Overfitting:** with n points, an (n−1)th-degree polynomial passes through every point for R² = 1, yet predicts wildly between and beyond them. That is why models are compared with **adjusted R²**, which penalises extra terms.\n- **Extrapolation:** R² only grades the fit inside your data range.\n- **Residual pattern:** even with a high R², a regular pattern in the residuals means the shape may be wrong.\n- **Standards differ by field:** physics experiments often reach 0.99+, while data about people can be meaningful at 0.5." },
+      try: { ko: ["x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 4차 다항식으로 해줘", "과적합이 뭐야?"], en: ["x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 use a 4th degree polynomial", "what is overfitting?"] } },
+    { id: "lreffect", re: tx => /학습률|learning\s*rate/i.test(tx) && /크면|크게|키우|키우면|높이면|높으면|작으면|작게|낮추|낮으면|너무|too\s+(high|big|large|low|small)|increase|decrease|bigger|smaller|higher|lower|what\s+happens|어떻게\s*(돼|되|변)/i.test(tx) && !/\d/.test(tx),
+      ko: { t: "학습률을 크게 하거나 작게 하면?", b: "- **너무 크면:** 가중치가 골짜기를 건너뛰며 출렁여서 오차가 줄지 않거나 오히려 커집니다(발산). 오차 그래프가 들쭉날쭉해집니다.\n- **너무 작으면:** 안정적이지만 아주 느려서, 정해진 반복 안에 다 배우지 못합니다.\n- **적당하면:** 오차가 빠르게 줄다가 평평해집니다.\n\n이 챗봇의 기본값은 0/1 문제 0.5, 숫자 문제 0.1입니다. 아래 버튼으로 직접 비교해 보십시오." },
+      en: { t: "What if the learning rate is too big or too small?", b: "- **Too big:** the weights jump back and forth across the valley, so the loss stalls or even grows (divergence). The loss curve looks jagged.\n- **Too small:** stable but very slow; it may not finish learning within the epochs.\n- **About right:** the loss drops quickly, then flattens.\n\nThis chatbot defaults to 0.5 for 0/1 problems and 0.1 for numeric ones. Compare them yourself with the buttons below." },
+      try: { ko: ["XOR 학습률 5로 학습해줘", "XOR 학습률 0.01로 학습해줘"], en: ["train XOR with learning rate 5", "train XOR with learning rate 0.01"] } },
+    { id: "nnlearn", re: tx => /(신경망|뉴럴|neural|network|퍼셉트론|perceptron|딥\s*러닝|AI|인공지능|모델)/i.test(tx) && /어떻게\s*(학습|배우|배워|공부|훈련)|학습\s*(과정|방법|원리|하는\s*(법|방법|원리))|배우는\s*(방법|원리|과정)|how\s+(does|do|is)\s+.*\s(learn|train)|how\s+.*(learns?|trained)\b|training\s+process/i.test(tx),
+      ko: { t: "신경망은 어떻게 학습하나요?", b: "네 단계를 수천 번 반복합니다.\n\n1. **순전파:** 입력을 넣어 층을 따라 계산하고 예측을 냅니다.\n2. **오차 계산:** 예측과 정답의 차이를 손실 함수로 잽니다.\n3. **역전파:** 오차를 출력층에서 입력층 쪽으로 거꾸로 보내며, 각 가중치가 오차에 얼마나 책임이 있는지(기울기)를 구합니다.\n4. **가중치 수정(경사하강법):** 새 가중치 = 가중치 − 학습률 × 기울기\n\n데이터를 한 바퀴 다 보는 것이 1에포크입니다. 처음에는 가중치가 무작위라 엉터리로 답하다가, 반복할수록 오차가 줄어듭니다. 학습 결과 카드의 오차 그래프가 바로 그 과정입니다." },
+      en: { t: "How does a neural network learn?", b: "It repeats four steps thousands of times.\n\n1. **Forward pass:** feed the input through the layers to get a prediction.\n2. **Loss:** measure how far the prediction is from the target.\n3. **Backpropagation:** send the error backwards from the output layer and work out how much each weight is to blame (its gradient).\n4. **Update (gradient descent):** new weight = weight − learning rate × gradient\n\nOne full pass over the data is one epoch. The weights start random, so the first answers are nonsense; the loss shrinks as training repeats. The loss chart on the result card shows exactly this." },
+      try: { ko: ["XOR 학습해줘", "역전파가 뭐야?"], en: ["train XOR", "what is backpropagation?"] } },
+    { id: "epochs", re: tx => /에포크|epochs?|반복\s*횟수|몇\s*번\s*(학습|반복)/i.test(tx) && /몇\s*(번)?(이|가)?\s*(적당|좋|필요|해야)|얼마나|적당|how\s+many|how\s+long|enough|ideal|best\s+number/i.test(tx),
+      ko: { t: "에포크는 몇 번이 적당한가요?", b: "정해진 답은 없고, **오차 그래프가 평평해질 때까지**가 기준입니다.\n\n- 너무 적으면 덜 배웁니다(과소적합).\n- 너무 많으면 시간이 오래 걸리고, 큰 데이터에서는 학습 데이터만 외우는 과적합이 생길 수 있습니다. 그래서 검증 오차가 다시 커지기 시작하면 멈추는 **조기 종료**를 씁니다.\n\n이 챗봇의 기본값은 5,000번이고, XOR 같은 작은 문제는 보통 수천 번이면 충분합니다." },
+      en: { t: "How many epochs are enough?", b: "There is no fixed answer: train **until the loss curve flattens**.\n\n- Too few and it underfits.\n- Too many takes time and, on large data, can overfit. That is why **early stopping** halts training when validation loss starts rising.\n\nThis chatbot defaults to 5,000; small problems like XOR usually need a few thousand." },
+      try: { ko: ["XOR 300번 학습해줘", "조기 종료가 뭐야?"], en: ["train XOR for 300 epochs", "what is early stopping?"] } },
+    { id: "neurons", re: tx => /은닉\s*층|뉴런|노드|hidden\s+layers?|neurons?|layers?|nodes?/i.test(tx) && /몇\s*(개|층)?(가|이)?\s*(적당|좋|필요|해야)|얼마나|적당|how\s+many|how\s+big|ideal|best\s+number|많을수록|많으면|more\s+is\s+better/i.test(tx),
+      ko: { t: "은닉층과 뉴런은 몇 개가 적당한가요?", b: "작게 시작해서 늘려 가는 것이 정석입니다.\n\n- 직선 하나로 나뉘는 문제(AND, OR): 은닉층 없이도 풀립니다.\n- XOR이나 단순한 곡선: 은닉층 1개, 뉴런 2~8개면 충분합니다.\n- 너무 크면 학습이 느리고, 데이터가 적을 때 과적합되기 쉽습니다.\n\n흔한 출발점은 '은닉층 1~2개, 뉴런은 입력 수의 몇 배 정도'입니다. 이 챗봇의 기본값은 은닉층 1개, 뉴런 4개입니다." },
+      en: { t: "How many hidden layers and neurons?", b: "Start small and grow.\n\n- Problems one straight line can split (AND, OR): no hidden layer needed.\n- XOR or a simple curve: one hidden layer with 2–8 neurons is plenty.\n- Too big trains slowly and overfits easily on little data.\n\nA common starting point is one or two hidden layers with a few times as many neurons as inputs. This chatbot defaults to one hidden layer of 4 neurons." },
+      try: { ko: ["은닉층 없이 XOR 학습해줘", "XOR 뉴런 2개로 학습해줘"], en: ["train XOR without a hidden layer", "train XOR with 2 neurons"] } },
+    { id: "datacount", re: tx => /데이터|점|샘플|표본|data|points?|samples?/i.test(tx) && /몇\s*개|얼마나|최소|how\s+many|how\s+much|minimum/i.test(tx) && /필요|있어야|need|require|enough/i.test(tx),
+      ko: { t: "데이터는 몇 개가 필요한가요?", b: "**최소 개수는 식의 계수 개수**입니다: 직선 2개, 2차 다항식 3개, k차 다항식 k+1개.\n\n하지만 최소 개수로는 식이 점을 그냥 지나갈 뿐이라 믿을 수 없습니다. 보통 **계수 하나당 5~10개 이상**을 권합니다(직선이라면 10개 이상).\n\n신경망은 가중치가 많아서 훨씬 많은 데이터가 필요합니다. XOR이 4개로 되는 것은 가능한 경우를 모두 보여 주기 때문입니다." },
+      en: { t: "How much data do I need?", b: "**The minimum equals the number of coefficients**: 2 for a line, 3 for a quadratic, k+1 for degree k.\n\nBut at the minimum the curve simply passes through the points, so it cannot be trusted. Aim for **5–10+ points per coefficient** (10+ for a line).\n\nNeural networks have many weights and need far more data. XOR works with 4 only because those 4 are every possible case." },
+      try: { ko: ["x: 1,2 y: 3,5 선형회귀 해줘", "과적합이 뭐야?"], en: ["x: 1,2 y: 3,5 do linear regression", "what is overfitting?"] } },
+    { id: "degree", re: tx => /차수|degree|고차|\d\s*차|이차|삼차/i.test(tx) && /높이면|높을수록|올리면|크면|많을수록|올릴수록|좋아지|더\s*좋|higher|increase|raise|better/i.test(tx) && !/\d\s*차\s*(로|으로)\s*(해|다시|바꿔)/.test(tx),
+      ko: { t: "다항식 차수를 높이면 더 좋아지나요?", b: "R²는 거의 항상 올라가지만, 모델이 좋아지는 것은 아닙니다. 차수를 올리면 식이 점마다 휘어지며 잡음까지 따라가서, 점 사이나 범위 밖의 예측이 크게 흔들립니다(과적합).\n\n**수정 R²가 더 이상 오르지 않는 가장 낮은 차수**를 고르십시오. 대부분의 실험 데이터는 2~3차면 충분합니다." },
+      en: { t: "Is a higher polynomial degree better?", b: "R² nearly always rises, but the model does not get better. A higher degree bends to follow every point, noise included, so predictions between and beyond the points swing wildly (overfitting).\n\nPick **the lowest degree after which adjusted R² stops improving**. Most lab data needs only degree 2–3." },
+      try: { ko: ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 2차 다항식으로 해줘", "x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 6차 다항식으로 해줘"], en: ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 use a 2nd degree polynomial", "x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 use a 6th degree polynomial"] } },
+    { id: "nnrandom", re: tx => /(결과|정답|오차|loss|results?|answers?|accuracy|정확도)/i.test(tx) && /매번|할\s*때마다|다르|달라|바뀌|변해|every\s+time|each\s+time|different|change|vary|varies/i.test(tx),
+      ko: { t: "학습할 때마다 결과가 조금씩 달라요", b: "정상입니다. 학습을 시작할 때 가중치를 **무작위로** 정하고, 예제를 섞는 순서도 매번 달라서 도착하는 지점이 조금씩 다릅니다. 산을 내려갈 때 출발점이 다르면 다른 골짜기(국소 최솟값)에 닿을 수 있는 것과 같습니다.\n\n가끔 XOR을 다 맞히지 못하면 다시 학습하거나 뉴런을 늘리면 됩니다. 회귀 분석은 공식으로 한 번에 풀기 때문에 늘 같은 답이 나옵니다." },
+      en: { t: "Why do results change every time I train?", b: "That is normal. Training starts from **random** weights and shuffles the examples differently each time, so it ends somewhere slightly different, like walking down a mountain from a different start and reaching a different valley (local minimum).\n\nIf XOR occasionally misses one, train again or add neurons. Regression is solved by formula in one step, so it always gives the same answer." },
+      try: { ko: ["XOR 학습해줘", "국소 최솟값이 뭐야?"], en: ["train XOR", "what is a local minimum?"] } },
+    { id: "overfitfix", re: tx => /과적합|과대\s*적합|overfit/i.test(tx) && /막|방지|피하|줄이|해결|안\s*되게|없애|prevent|avoid|reduce|fix|stop|deal/i.test(tx),
+      ko: { t: "과적합을 막는 방법", b: "- **더 단순한 모델:** 낮은 차수, 적은 뉴런\n- **데이터 더 모으기:** 점이 많을수록 잡음을 외우기 어렵습니다\n- **학습에 안 쓴 데이터로 확인:** 학습·검증 데이터 나누기, 교차 검증\n- **수정 R²로 비교:** 항이 많은 식에 감점\n- **규제(릿지·라쏘):** 계수가 커지면 벌점\n- **신경망:** 드롭아웃, 조기 종료" },
+      en: { t: "How to prevent overfitting", b: "- **A simpler model:** lower degree, fewer neurons\n- **More data:** harder to memorise noise\n- **Check on unseen data:** train/validation split, cross-validation\n- **Compare by adjusted R²:** penalises extra terms\n- **Regularisation (ridge, lasso):** penalises large coefficients\n- **Neural networks:** dropout, early stopping" },
+      try: { ko: ["교차 검증이 뭐야?", "드롭아웃이 뭐야?"], en: ["what is cross-validation?", "what is dropout?"] } },
+    { id: "readresult", re: tx => /(결과|그래프|카드|식|회귀|result|graph|chart|output)/i.test(tx) && /어떻게\s*(읽|해석|봐|보면)|해석(해|하는|법|방법)|읽는\s*(법|방법)|보는\s*(법|방법)|interpret|how\s+(do\s+i|to)\s+read|what\s+does\s+.*\s+mean/i.test(tx),
+      ko: { t: "회귀 결과 읽는 법", b: "결과 카드에서 네 가지만 보면 됩니다.\n\n1. **식:** ŷ = 9.08x − 15.1이면 x가 1 늘 때 y가 약 9.08 늘어납니다.\n2. **R²:** 1에 가까울수록 식이 점들을 잘 설명합니다.\n3. **수정 R²:** 모델끼리 비교할 때의 기준입니다.\n4. **RMSE:** 평균적으로 얼마나 빗나가는지, y와 같은 단위로 보여 줍니다.\n\n그래프에서 점들이 선 위아래로 고르게 흩어져 있으면 좋은 식입니다. 한쪽에 몰리거나 휘어진 무늬가 보이면 다른 모델을 시험해 보십시오." },
+      en: { t: "How to read a regression result", b: "Look at four things on the result card.\n\n1. **Equation:** ŷ = 9.08x − 15.1 means y rises by about 9.08 per 1 of x.\n2. **R²:** the closer to 1, the better the equation explains the points.\n3. **Adjusted R²:** the yardstick for comparing models.\n4. **RMSE:** the average miss, in y's units.\n\nOn the chart, points scattered evenly above and below the line mean a good fit. If they cluster on one side or form a curve, try another model." },
+      try: { ko: ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 선형회귀 해줘", "RMSE가 뭐야?"], en: ["x: 1,2,3,4,5,6,7,8 y: 2.1,3.9,8.2,15.8,24.6,37.1,49.5,64.9 do linear regression", "what is RMSE?"] } },
+    { id: "uses", re: tx => /회귀|신경망|뉴럴|딥\s*러닝|regression|neural|deep\s*learning/i.test(tx) && /어디(에|서)|실생활|활용|사례|응용|쓰이|쓰여|쓰는\s*곳|예를\s*들|조선|해양|선박|used\s+for|applications?|real[-\s]?(life|world)|use\s+cases?|where\s+(is|are|do)/i.test(tx),
+      ko: { t: "어디에 쓰이나요? (조선해양 예시 포함)", b: "- **선형 회귀:** 재료 시험의 응력–변형률(탄성 구간), 센서 보정, 비용 예측\n- **비선형 회귀:** 선박 저항–속도(대략 속도의 거듭제곱), 피로 수명(S–N 곡선), 진동 감쇠(지수), 파랑 스펙트럼 맞춤\n- **인공신경망:** 선박 연료 소모량 예측, 파고·해상 상태 예측, 용접 결함 사진 분류, 자율운항 선박의 장애물 인식\n\n공통점은 '측정한 데이터로 측정하지 않은 값을 예측한다'는 것입니다." },
+      en: { t: "Where are these used? (with marine examples)", b: "- **Linear regression:** stress–strain in the elastic range, sensor calibration, cost estimates\n- **Nonlinear regression:** ship resistance vs speed (roughly a power of speed), fatigue life (S–N curves), damping (exponential), fitting wave spectra\n- **Neural networks:** ship fuel-use prediction, wave height and sea-state forecasting, classifying weld-defect photos, obstacle detection for autonomous ships\n\nThe common thread: use measured data to predict values you have not measured." },
+      try: { ko: ["x: 5,6,7,8,9,10 y: 12,17,23,30,38,47 거듭제곱 회귀 해줘", "예제 전부 보여줘"], en: ["x: 5,6,7,8,9,10 y: 12,17,23,30,38,47 do power regression", "show me all the samples"] } },
+    { id: "actchoice", re: tx => /활성화|activation/i.test(tx) && /뭘|무엇을|어떤\s*(걸|것|게|함수)|뭐가\s*(좋|나)|골라|선택|추천|which|best|should\s+i\s+use|choose/i.test(tx),
+      ko: { t: "활성화 함수는 무엇을 써야 하나요?", b: "- **은닉층:** 요즘 기본값은 **ReLU**입니다(빠르고 깊은 망에서도 잘 학습). 작은 망에서는 **tanh**도 좋습니다 — 이 챗봇의 기본값입니다.\n- **출력층:** 0/1 판단이면 **시그모이드**, 여러 종류 중 고르기면 **소프트맥스**, 숫자 예측이면 활성화 없이 그대로 내보냅니다.\n- 시그모이드를 은닉층에 많이 쌓으면 기울기 소실로 학습이 느려집니다." },
+      en: { t: "Which activation function should I use?", b: "- **Hidden layers:** **ReLU** is today's default (fast, trains well even in deep nets). **tanh** works well in small nets and is this chatbot's default.\n- **Output layer:** **sigmoid** for yes/no, **softmax** for choosing among classes, no activation for predicting numbers.\n- Stacking many sigmoid hidden layers slows learning through vanishing gradients." },
+      try: { ko: ["XOR ReLU로 학습해줘", "기울기 소실이 뭐야?"], en: ["train XOR with ReLU", "what is the vanishing gradient?"] } }
+  ];
+  function faqFind(tx) {
+    if (tx.length > 120 || getXY(tx) || parseNNData(tx)) return null;
+    return FAQ.find(f => f.re(tx)) || null;
+  }
+  function faqAnswer(f, bot) {
+    const L = settings.lang;
+    bot.addText(`### ${f[L].t}\n\n${f[L].b}`);
+    bot.addChips(f.try[L]);
+  }
+
+  // ⑤ "랜덤 데이터로 해봐" — 진짜 식에 잡음을 섞어 만든 연습용 데이터
+  const RANDOM_RE = /랜덤|무작위|임의(의|로)?\s*(데이터|숫자|값|점)|아무\s*(거나|데이터|숫자|값)|가상(의)?\s*데이터|연습용\s*데이터|만들어\s*낸\s*데이터|random|made[-\s]up|fake\s+data|dummy|synthetic|any\s+data/i;
+  function randomData(model) {
+    const r = (a, b) => a + Math.random() * (b - a), n = 10, x = Array.from({ length: n }, (_, i) => i + 1);
+    let f, eq;
+    const k = model === "linear" ? "linear" : model === "exp" ? "exp" : model === "log" ? "log" : model === "power" ? "power" : model === "poly" || model === "nonlinear" ? "poly" : ["linear", "poly", "exp"][Math.floor(Math.random() * 3)];
+    if (k === "linear") { const a = +r(1, 5).toFixed(1), b = +r(-5, 10).toFixed(1); f = v => a * v + b; eq = `y = ${a}x ${b < 0 ? "−" : "+"} ${Math.abs(b)}`; }
+    else if (k === "poly") { const a = +r(0.5, 2).toFixed(1), b = +r(-3, 3).toFixed(1), cc = +r(0, 5).toFixed(1); f = v => a * v * v + b * v + cc; eq = `y = ${a}x² ${b < 0 ? "−" : "+"} ${Math.abs(b)}x + ${cc}`; }
+    else if (k === "exp") { const a = +r(1, 3).toFixed(1), b = +r(0.2, 0.4).toFixed(2); f = v => a * Math.exp(b * v); eq = `y = ${a}·e^(${b}x)`; }
+    else if (k === "log") { const a = +r(5, 15).toFixed(1), b = +r(0, 5).toFixed(1); f = v => a * Math.log(v) + b; eq = `y = ${a}·ln x + ${b}`; }
+    else { const a = +r(1, 3).toFixed(1), b = +r(1.3, 2).toFixed(2); f = v => a * Math.pow(v, b); eq = `y = ${a}·x^${b}`; }
+    const clean = x.map(f), span = Math.max(...clean) - Math.min(...clean) || 1;
+    const y = clean.map(v => +(v + (Math.random() - 0.5) * span * 0.08).toFixed(2)).map(v => (k === "exp" || k === "power" ? Math.max(0.01, v) : v));
+    return { x, y, eq };
+  }
+
+  // ⑥ 화면 명령: "영어로 바꿔줘", "처음부터 다시"
+  let afterTurn = null;
+  function metaCommand(raw) {
+    const s = String(raw || "").trim();
+    if (s.length > 40) return null;
+    if (/(영어|영문|english)\s*(로|으로)?\s*(바꿔|변경|해|말해|대답|보여|설정|전환|부탁|써)|switch\s+to\s+english|(speak|answer|reply|talk)\s+(in\s+)?english|^(in\s+)?english(\s+please)?[.!]?$/i.test(s)) return { kind: "lang", lang: "en" };
+    if (/(한국어|한글|korean)\s*(로|으로)?\s*(바꿔|변경|해|말해|대답|보여|설정|전환|부탁|써)|switch\s+to\s+korean|(speak|answer|reply|talk)\s+(in\s+)?korean|^(in\s+)?korean(\s+please)?[.!]?$|^한국어(로)?\s*[.!]?$/i.test(s)) return { kind: "lang", lang: "ko" };
+    if (/^(처음부터\s*다시|다시\s*처음부터|새\s*(대화|채팅)|대화\s*(지워|삭제|초기화|리셋|새로|비워)|채팅\s*(지워|초기화|리셋|비워)|리셋|초기화|다시\s*시작|start\s+over|new\s+(chat|conversation)|reset|clear\s+(the\s+)?(chat|conversation|screen)|restart)\s*(줘|주세요|해\s*줘|해\s*주세요|해|하자|할래|열어\s*줘|시작\s*(해\s*줘|하자)?|please)?\s*[.!]?$/i.test(s)) return { kind: "new" };
+    return null;
+  }
+  function runMeta(m, bot) {
+    if (m.kind === "lang") {
+      if (m.lang === settings.lang) return bot.addText(m.lang === "ko" ? "이미 한국어로 대화하고 있습니다." : "We're already chatting in English.");
+      bot.addText(m.lang === "ko" ? "한국어로 바꾸겠습니다. 이제부터 화면과 답을 한국어로 보여 드립니다." : "Switching to English. From now on the screen and my answers will be in English.");
+      afterTurn = () => setLang(m.lang);
+    } else {
+      bot.addText(r_("newChatOk"));
+      afterTurn = () => $("#newChat").click();
+    }
+  }
+  const startChips = () => (KO_() ? ["예제 전부 보여줘", "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 가장 잘 맞는 모델 찾아줘", "XOR 학습해줘", "선형회귀가 뭐야?"] : ["show me all the samples", "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 find the best model", "train XOR", "what is linear regression?"]);
+
+  /* =================================================================
+     예제 한 번에 보기 · Every sample in one question
+     ================================================================= */
+  function showcaseIntent(raw) {
+    const s = String(raw || "").trim();
+    if (!s || s.length > 90 || getXY(s) || parseNNData(s) || RANDOM_RE.test(s)) return null;
+    if (/명령|command|어떤\s*말|뭐라고|what\s+(should|can)\s+i\s+(say|ask|type)/i.test(s)) return null;   // 사용법 질문은 도움말로
+    if (!/표본|샘플|예제|예시|데모|시연|보기\s*문제|견본|samples?|examples?|demos?|showcase/i.test(s)) return null;
+    const all = /전부|전체|모두|모든|다\s*(보여|돌려|실행|해|알려|줘|나와|꺼내)|한\s*번에|한꺼번에|한방에|싹\s*다|몽땅|통째로|(사용|썼|쓴|써\s*온|나왔|나온|만든|만들었|했던|한)\S*\s*(예제|예시|표본|샘플)|지금까지|여태|그동안|이때까지|\ball\b|\bevery|at\s+once|in\s+one\s+go|so\s+far|(you'?ve|we'?ve|you|we)\s+(used|made|tried)|\bused\b/i.test(s);
+    const strong = /표본|샘플|예제|데모|시연|견본|samples?|examples|demos?|showcase/i.test(s);
+    const one = /하나|한\s*(개|가지|번)|1\s*개|딱|간단히|\bone\b|\bsingle\b|\ban?\s+(example|sample|demo)\b/i.test(s);
+    if (!all && !strong && !one) return null;
+    // "XOR 예제로 학습해줘"처럼 하나만 콕 집은 말은 원래 명령으로
+    if (!all && PRESET_TESTS.some(([, test]) => test(s))) return null;
+    const s2 = s.replace(/비\s*선형|non[\s-]*linear/gi, " ");
+    const non = /비\s*선형|곡선\s*회귀|다항|지수\s*회귀|non[\s-]*linear|polynomial|curve\s*fit/i.test(s);
+    const lin = /선형|직선|linear/i.test(s2);
+    const nn = /신경망|뉴럴|퍼셉트론|딥\s*러닝|neural|perceptron|deep\s*learning|\bnn\b|\bann\b/i.test(s);
+    const reg = /회귀|regression/i.test(s);
+    // 고른 분야만 보여 주고, "회귀"만 말하면 선형·비선형 둘 다, 아무것도 안 고르면 전부
+    const w = { lin: lin || (reg && !lin && !non), non: non || (reg && !lin && !non), nn };
+    if (one && !all) { w.one = true; if (!w.lin && !w.non && !w.nn) w.lin = true; return w; }
+    if (!w.lin && !w.non && !w.nn) return { lin: true, non: true, nn: true };
+    return w;
+  }
+  async function runShowcase(c, w, bot) {
+    const cx = { conv: c, bot }, say = s => bot.addText(s), parts = [];
+    say(r_("scIntro", w));
+    if (w.lin) {
+      say(r_("scLin"));
+      const o = toolRegression(Object.assign({ model: "linear" }, SAMPLE_REG), cx);
+      say(o.error || r_("regOne", o));
+      if (!o.error) parts.push(c.ctx.report);
+    }
+    if (w.non) {
+      say(r_("scNon"));
+      const o = toolRegression(Object.assign({ model: "all", degree: 2 }, SAMPLE_REG), cx);
+      say(o.error || r_("regAll", o) + "\n\n" + r_("scNonNote", o));
+      if (!o.error) parts.push(c.ctx.report);
+    }
+    if (w.nn) {
+      say(r_("scNN", w));
+      for (const [i, p] of (w.one ? ["xor"] : SAMPLE_NN).entries()) {
+        say(r_("scNNHead", p, i + 1));
+        say(r_("training"));
+        await sleep(30);
+        const o = toolTrainNN({ preset: p }, cx);
+        bot.popText();
+        say(o.error ? r_("nnFail", o.error) : r_("scNNLine", o));
+        if (!o.error) parts.push(c.ctx.report);
+      }
+    }
+    if (parts.length) c.ctx.report = parts.join("\n\n---\n\n");
+    say(r_("scDone", w));
+    bot.addChips(isKo()
+      ? (w.nn ? ["1 0 넣으면?", "은닉층 없이 XOR 학습해줘", "노션에 저장해줘"] : ["x가 10일 때 예측해줘", "3차 다항식으로 해줘", "노션에 저장해줘"])
+      : (w.nn ? ["what about 1 0?", "train XOR without a hidden layer", "save the result to notion"] : ["predict when x is 10", "use a 3rd degree polynomial", "save the result to notion"]));
+  }
+
   async function ruleTurn(c, raw, bot, files = []) {
-    const tx = raw.trim();
+    let tx = raw.trim();
     const say = s => bot.addText(s);
     const cx = { conv: c, bot };
     const name = memoryName();
@@ -2273,16 +3174,18 @@
     }
 
     /* --- 기억 · Memory --- */
-    m = tx.match(/(?:내|제)\s*이름은\s*['"]?([^\s'",.!?]+?)(?:입니다|이에요|예요|이야|야|이다|라고\s*해)?[\s,.!?]*$/) || tx.match(/(?:my\s+name\s+is|call\s+me|i'?m\s+called)\s+['"]?([A-Za-z가-힣][\w가-힣'-]*)['"]?[\s,.!?]*$/i);
+    m = tx.match(/(?:내|제)\s*이름은\s*['"]?([^\s'",.!?]+?)(?:입니다|이에요|예요|이야|야|이다|라고\s*해)?[\s,.!?]*$/) || tx.match(/(?:my\s+name\s+is|call\s+me|i'?m\s+called)\s+['"]?([A-Za-z가-힣][\w가-힣'-]*)['"]?[\s,.!?]*$/i) || tx.match(CALL_ME);
     if (m) {
       memory = memory.filter(x => !/이름(?:은|이)|name\s+is/i.test(x.text));
       toolRemember(r_("nameFact", m[1]));
       return say(r_("nameSaved", m[1]));
     }
-    if (/(뭘|무엇을|뭐|어떤\s*걸)\s*기억|기억(하고\s*있는|한)\s*(것|내용|거)|what\s+do\s+you\s+remember|what\s+have\s+you\s+remembered|show\s+(me\s+)?(your\s+|my\s+)?memor/i.test(tx)) {
+    if (/기억\s*나|기억해\s*둔\s*(거|것)|저장해\s*둔\s*(거|것|내용)|메모한\s*(거|것|내용)|what\s+did\s+i\s+tell\s+you|my\s+notes|(뭘|무엇을|뭐|어떤\s*걸)\s*기억|기억(하고\s*있는|한)\s*(것|내용|거)|what\s+do\s+you\s+remember|what\s+have\s+you\s+remembered|show\s+(me\s+)?(your\s+|my\s+)?memor/i.test(tx)) {
       return say(memory.length ? r_("memList", memory.map(x => x.text)) : r_("memNone"));
     }
     m = tx.match(/^(?:이걸\s*|이것을\s*|다음을\s*)?(?:기억해\s*(?:줘|주세요|둬)?|기억할\s*것)\s*[:：]?\s*(.+)$/) || tx.match(/^(.+?)\s*(?:라고|이라고|을|를)?\s*기억해\s*(?:줘|주세요|둬)?[.!]?$/) || tx.match(/^(?:please\s+)?remember(?:\s+that)?\s*[:：]?\s*(.+)$/i);
+    // 비슷한 말: 메모해 줘, 적어 둬, 잊지 마, 외워 둬
+    if (!m && !/깃허브|github|노션|notion|파일|결과/i.test(tx)) m = tx.match(/^(?:메모해\s*(?:줘|둬)?|적어\s*(?:줘|둬)|잊지\s*마(?:세요|라)?|외워\s*(?:줘|둬)?|note(?:\s+that)?|don'?t\s+forget(?:\s+that)?|keep\s+in\s+mind(?:\s+that)?)\s*[:：]?\s*(.+)$/i) || tx.match(/^(.+?)\s*(?:라고|이라고|을|를)?\s*(?:메모해|적어\s*둬|잊지\s*마|외워)\s*(?:줘|주세요|둬|라)?[.!]?$/);
     if (m && m[1] && !/뭐|무엇|어떤/.test(m[1])) { toolRemember(m[1].trim()); return say(r_("remembered", m[1].trim())); }
     if (/잊어|기억.*지워|^forget\b|\bforget\s+(about|that|everything|all)/i.test(tx)) {
       const kw = tx.replace(/기억(에서|한\s*것|한\s*내용)?(을|를)?|(은|는|을|를)?\s*(잊어|지워)\s*(줘|주세요|버려)?|^forget\s*(about|that)?|please|[.!?]/gi, " ").replace(/\s+/g, " ").trim();
@@ -2290,15 +3193,24 @@
       const res = toolForget(kw);
       return say(res.removed ? r_("forgotN", res.removed) : r_("forgotNone"));
     }
-    if (/지난\s*(번|대화)|전에\s*(했던|한|나눈)|이전\s*대화|예전\s*대화|last\s+time|previous\s+(chat|conversation)s?|earlier\s+(chat|conversation)s?|what\s+did\s+we\s+(do|talk)/i.test(tx)) {
+    if (/어제|최근\s*대화|대화\s*기록|기록\s*(보여|찾아)|history|recent\s+chats|earlier\s+today|지난\s*(번|대화)|전에\s*(했던|한|나눈)|이전\s*대화|예전\s*대화|last\s+time|previous\s+(chat|conversation)s?|earlier\s+(chat|conversation)s?|what\s+did\s+we\s+(do|talk)/i.test(tx)) {
       const q = tx.replace(/지난\s*(번|대화)(에)?|전에\s*(했던|한|나눈)|이전\s*대화|예전\s*대화|뭐\s*했|찾아\s*줘|보여\s*줘|알려\s*줘|last\s+time|previous|earlier|chats?|conversations?|what\s+did\s+we\s+(do|talk\s+about)|about|[?？]/gi, " ").trim();
       const res = toolSearchPast(q, cx);
       return say(res.conversations.length ? r_("pastList", res.conversations) : r_("pastNone"));
     }
 
     /* --- 인사 · 도움말 / Greeting · help --- */
-    if (/^(안녕|하이|반가|hello|hi\b|hey\b|good\s+(morning|afternoon|evening))/i.test(tx) && tx.length < 24) return say(r_("greet", name));
-    if (/도움말|사용법|뭘\s*할\s*수|무엇을\s*할\s*수|어떻게\s*써|기능|\bhelp\b|what\s+can\s+you\s+do|how\s+(do\s+i|to)\s+use/i.test(tx)) return say(r_("help"));
+    if (/^(안녕(?!히)|하이(?![가-힣])|하잉|ㅎㅇ|헬로(?![가-힣])|반가|좋은\s*(아침|오후|저녁|하루)|여보세요|hello|hi\b|hiya|hey\b|howdy|yo\b|greetings|good\s+(morning|afternoon|evening))/i.test(tx) && tx.length < 24) return say(r_("greet", name));
+    const chat = smallTalk(tx, name, !!c.ctx.last);
+    if (chat) { say(chat); if (/^(ㅋ|ㅎ|하하|허허|크크|키키|음|흠|으음|글쎄|어\.|몰라|모르|잘\s*모르|뭘\s*해야|뭐\s*(하지|해야|할까)|lol|haha|hehe|lmao|hmm|um|uh|well|idk|i\s+don|no\s+idea|not\s+sure|what\s+should)/i.test(tx.trim())) bot.addChips(startChips()); return; }
+    if (/뭐\s*물어|물어\s*볼\s*수|어떤\s*말|예시\s*(보여|알려)|사용\s*예|tutorial|examples?\s+of\s+commands|what\s+should\s+i\s+(say|ask|type)|도와\s*줘|명령어|사용\s*방법|할\s*줄\s*아|뭐\s*(할|해\s*줄)\s*수|어떻게\s*(사용|하면)|도움말|사용법|뭘\s*할\s*수|무엇을\s*할\s*수|어떻게\s*써|기능|\bhelp\b|what\s+can\s+you\s+do|how\s+(do\s+i|to)\s+use/i.test(tx)) return say(r_("help"));
+
+    /* --- 자주 묻는 질문 (비교·방법·이유) · FAQ --- */
+    const faq = !files.length && faqFind(tx);
+    if (faq) return faqAnswer(faq, bot);
+    /* --- 방금 결과에 대한 질문 · Questions about the last result --- */
+    const rq = !files.length && resultQuestion(tx, c);
+    if (rq && answerResult(rq, c, bot)) return;
 
     /* --- GitHub --- */
     const fileM = tx.match(/([\w\-./가-힣]+\.(?:csv|tsv|txt|md|json|html|js|py))/i);
@@ -2358,33 +3270,57 @@
     /* --- 파일에 대한 질문 · Questions about files --- */
     const explicitWeb = /인터넷|웹\s*(에서|검색)|구글|네이버|온라인|검색\s*해|\bsearch\b|\blook\s*up\b|\bgoogle\b|\bonline\b|\bweb\b|\binternet\b/i.test(tx) && !/파일|문서|자료|첨부|\bfiles?\b|\bdocument/i.test(tx);
     if (explicitWeb) return say(await webAnswer(searchQuery(tx), bot));
+    /* --- 개념 설명 (인터넷 없이) · Explain concepts offline --- */
+    const nnFollow = !!(c.ctx.nn || c.ctx.nnData) && nnFollowUp(tx, c);
+    const kbHit = !nnFollow && !getXY(tx) && !parseNNData(tx) && (explainIntent(tx, c) || bareConcept(tx, c)) ? kbFind(tx) : [];
     if (askFile) {
-      const ans = fileAnswer(c, tx, cx, cfiles);
+      const ans = fileAnswer(c, tx, cx, cfiles, true);
       if (ans) return say(ans);
-      return say(r_("webFromFile") + "\n\n" + await webAnswer(searchQuery(tx), bot));
+      if (kbHit.length) return kbAnswer(kbHit, bot);
+      if (canWeb()) return say(r_("webFromFile") + "\n\n" + await webAnswer(searchQuery(tx), bot));
+      return say(r_("qaNone", fileCardSpec(cfiles[0]).keywords));
     }
+    /* --- 무작위 연습 데이터 · Random practice data --- */
+    if (RANDOM_RE.test(tx) && !getXY(tx) && !/신경망|neural/i.test(tx) && /회귀|분석|데이터|해|돌려|만들|그려|맞춰|시연|보여|fit|regress|data|try|run|make|generate|analy|plot|show/i.test(tx)) {
+      const dm = detectModel(tx), g = randomData(dm);
+      say(r_("randData", g.eq, g.x.length));
+      return say(regSay(toolRegression({ x: g.x, y: g.y, model: dm || "all", degree: detectDegree(wordNumbers(tx)) }, cx)));
+    }
+    if (kbHit.length) return kbAnswer(kbHit, bot);
+    /* --- 비슷한 말 · 오타를 챗봇이 아는 말로 바꾸기 / Synonyms and typos --- */
+    tx = understand(tx);
 
     /* --- 인공신경망 · Neural network --- */
     const preset = (PRESET_TESTS.find(([, test]) => test(tx)) || [])[0];
     const nnWanted = /신경망|뉴럴|퍼셉트론|딥러닝|학습\s*(해|시켜)|neural|perceptron|deep\s*learning|\btrain(ing)?\b|xor/i.test(tx);
     const nnData = parseNNData(tx);
-    if (nnWanted || (nnData && /학습|신경망|train|neural/i.test(tx))) {
+    const nnParamAsk = NN_PARAM.test(tx) && /\d/.test(tx) && ACTION_RE.test(tx) && !getXY(tx);
+    if (nnWanted || nnFollow || nnParamAsk || (nnData && /학습|신경망|train|neural/i.test(tx))) {
       const opt = {};
+      const tn = wordNumbers(tx);
       let mm;
-      if ((mm = tx.match(/은닉\s*층?\s*(?:을|를|은)?\s*(\d+)/) || tx.match(/(\d+)\s*hidden\s*layers?/i) || tx.match(/hidden\s*layers?\s*(?:=|:|of)?\s*(\d+)/i))) opt.hidden_layers = +mm[1];
-      if (/은닉\s*층?\s*(?:없이|없는)|은닉층\s*0|no\s+hidden|without\s+(a\s+|any\s+)?hidden|zero\s+hidden/i.test(tx)) opt.hidden_layers = 0;
-      if ((mm = tx.match(/뉴런\s*(?:을|를|은)?\s*(\d+)|(\d+)\s*개의?\s*뉴런|(\d+)\s*neurons?|neurons?\s*(?:=|:)?\s*(\d+)/i))) opt.neurons = +(mm[1] || mm[2] || mm[3] || mm[4]);
-      if ((mm = tx.match(/학습률\s*(?:을|를|은)?\s*(\d*\.?\d+)|learning\s*rate\s*(?:=|:|of)?\s*(\d*\.?\d+)|\blr\s*=?\s*(\d*\.?\d+)/i))) opt.learning_rate = +(mm[1] || mm[2] || mm[3]);
-      if ((mm = tx.match(/([\d,]+)\s*(?:번|회|에포크|epochs?|iterations?|times)/i) || tx.match(/epochs?\s*(?:=|:)?\s*([\d,]+)/i))) opt.epochs = +mm[1].replace(/,/g, "");
-      if (/시그모이드|sigmoid/i.test(tx)) opt.activation = "sigmoid"; else if (/relu|렐루/i.test(tx)) opt.activation = "relu"; else if (/tanh/i.test(tx)) opt.activation = "tanh";
+      if ((mm = tn.match(/(?:은닉\s*층?|히든\s*레이어|중간\s*층|층)\s*(?:을|를|은|이)?\s*(\d+)/) || tn.match(/(\d+)\s*개의?\s*(?:은닉\s*층|층|레이어)/) || tn.match(/(\d+)\s*(?:hidden\s*)?layers?/i) || tn.match(/hidden\s*layers?\s*(?:=|:|of)?\s*(\d+)/i))) opt.hidden_layers = +mm[1];
+      if (/은닉\s*층?\s*(?:없이|없는)|은닉층\s*0|no\s+hidden|without\s+(a\s+|any\s+)?hidden|zero\s+hidden/i.test(tn)) opt.hidden_layers = 0;
+      if ((mm = tn.match(/(?:뉴런|노드)\s*(?:을|를|은|이)?\s*(\d+)|(\d+)\s*개의?\s*(?:뉴런|노드)|(\d+)\s*(?:neurons?|nodes?|units?)|(?:neurons?|nodes?|units?)\s*(?:=|:)?\s*(\d+)/i))) opt.neurons = +(mm[1] || mm[2] || mm[3] || mm[4]);
+      if ((mm = tn.match(/(?:학습률|학습\s*속도|러닝\s*레이트)\s*(?:을|를|은|이)?\s*(\d*\.?\d+)|learning\s*rate\s*(?:=|:|of)?\s*(\d*\.?\d+)|\blr\s*=?\s*(\d*\.?\d+)/i))) opt.learning_rate = +(mm[1] || mm[2] || mm[3]);
+      if ((mm = tn.match(/([\d,]+)\s*(?:번|회|에포크|epochs?|iterations?|times)/i) || tn.match(/epochs?\s*(?:=|:)?\s*([\d,]+)/i))) opt.epochs = +mm[1].replace(/,/g, "");
+      if (/시그모이드|로지스틱|sigmoid|logistic/i.test(tx)) opt.activation = "sigmoid"; else if (/relu|렐루/i.test(tx)) opt.activation = "relu"; else if (/tanh|하이퍼볼릭|hyperbolic/i.test(tx)) opt.activation = "tanh";
+      // 같은 데이터로 다시 학습할 때는 앞의 설정을 이어 쓰고, 바꾼 것만 바꿉니다
+      const sameData = !nnData && !preset && c.ctx.nn && c.ctx.nnData;
+      if (sameData) {
+        const m0 = c.ctx.nn, hid = m0.sizes.length - 2;
+        const prev = { hidden_layers: hid, neurons: hid > 0 ? m0.sizes[1] : 4, activation: m0.act, learning_rate: m0.lr, epochs: m0.epochs };
+        nnRelative(tx, prev, opt);
+        Object.keys(prev).forEach(k => { if (opt[k] == null) opt[k] = prev[k]; });
+      }
       const args = Object.assign(opt, nnData || (preset ? { preset } : {}));
-      if (!nnData && !preset && !c.ctx.nnData) return say(r_("nnAsk"));
+      if (!nnData && !preset && !c.ctx.nnData) { say(r_("nnAsk")); bot.addChips(settings.lang === "ko" ? ["XOR 학습해줘", "AND 학습해줘", "섭씨 화씨 신경망 학습해줘", "곡선 신경망 학습해줘"] : ["train XOR", "train AND", "train celsius to fahrenheit", "train the curve"]); return; }
       say(r_("training"));
       await sleep(30);
       const o = toolTrainNN(args, cx);
       bot.popText();
       if (o.error) return say(r_("nnFail", o.error));
-      let s = r_("nnDone", o);
+      let s = (sameData && (nnFollow || nnParamAsk) ? r_("nnFollow", o) + "\n\n" : "") + r_("nnDone", o);
       if (o.diverged) s += "\n\n" + r_("nnDiverged");
       else if (o.correct < o.total && o.preset === "xor" && o.hidden_layers === 0) s += "\n\n" + r_("nnXor");
       else if (o.correct < o.total) s += "\n\n" + r_("nnNotAll");
@@ -2393,8 +3329,9 @@
     }
 
     /* --- 예측 · Prediction --- */
-    const predictWords = /예측|일\s*때|넣으면|이라면|이면\s*(얼마|몇)|넣어\s*(봐|줘)|얼마야|몇이야|\bpredict|\bforecast|\bwhen\s+x\b|\bif\s+x\b|\bat\s+x\s*=|\bfor\s+x\s*=|\bwhat\s+(about|if)\b|\bwhat\s+would\b|\bestimate\b/i;
-    if (predictWords.test(tx) && !parseXY(tx) && !nnData) {
+    const predictWords = /예측|예상|일\s*때|일\s*경우|넣으면|넣었을\s*때|대입|이라면|라면|이면|(\d|x)\s*면|면\s*[?？]|얼마\s*(야|나와|일까|예요|가\s*나와|가\s*돼)|몇이야|y\s*(는|값은?|가)\s*[?？]?|\bpredict|\bforecast|\bwhen\s+x\b|\bif\s+x\b|\bat\s+x\s*=|\bfor\s+x\s*=|\bwhat\s+(about|if)\b|\bwhat\s+would\b|\bestimate\b|\bplug\s+in\b|\bgives?\b/i;
+    const numOnly = /^\s*(x\s*[=:]?\s*)?-?\d+(\.\d+)?(\s*[,\s]\s*-?\d+(\.\d+)?)*\s*(은|는|이면|면|이라면|라면|일\s*때|이야|야|넣으면|은요|는요)?\s*[?？]*\s*$/i.test(tx);
+    if ((predictWords.test(tx) || numOnly) && !getXY(tx) && !nnData && !/차\s*(로|으로|다항)|degree/i.test(tx)) {
       const ns = nums(stripOptions(tx));
       if (c.ctx.last && c.ctx.last.kind === "nn" && c.ctx.nn && ns.length) {
         const k = c.ctx.nn.sizes[0];
@@ -2413,25 +3350,33 @@
     }
 
     /* --- 회귀 · Regression --- */
-    const xy = parseXY(tx);
+    const xy = getXY(tx);
     const model = detectModel(tx);
-    if (xy || (model && /회귀|분석|모델|선|식|해\s*줘|그려|맞|regress|fit|model|analy|line|curve|\bdo\b|\brun\b|\btry\b|\buse\b|\bswitch\b/i.test(tx)) || /회귀|regression/i.test(tx)) {
-      if (!xy && !c.ctx.dataset) return say(r_("regAsk"));
-      const px = (tx.match(/(?:예측|일\s*때)[^0-9-]*([-\d.,\s]*\d)/) || tx.match(/x\s*=\s*(-?\d+(?:\.\d+)?)\s*(?:일\s*때|에서)?\s*(?:을|를|의)?\s*(?:값\s*)?예측/i) || tx.match(/(?:predict(?:ion)?(?:\s+(?:at|for|when))?|when\s+x\s*(?:is|=)|at\s+x\s*=|for\s+x\s*=)\s*([-\d.,\s]*\d)/i) || [])[1];
-      const o = toolRegression(Object.assign({ model: model || "all", degree: detectDegree(tx), predict_x: px ? nums(px) : [] }, xy || {}), cx);
-      return say(regSay(o));
+    if (xy || (model && /회귀|분석|모델|선|식|해\s*줘|해\s*봐|돌려|비교|다시|그려|맞|바꿔|있어|regress|fit|model|analy|line|curve|\bdo\b|\brun\b|\btry\b|\buse\b|\bswitch\b|better|\bany\b/i.test(tx)) || /회귀|regression|관계(식)?\s*(알려|구해|찾아|보여|좀)|추세|trend|relationship/i.test(tx)) {
+      if (!xy && !c.ctx.dataset) { say(r_("regAsk")); bot.addChips(settings.lang === "ko" ? ["랜덤 데이터로 회귀 해봐", "회귀 예제 전부 보여줘", "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 가장 잘 맞는 모델 찾아줘"] : ["try regression on random data", "show me the regression samples", "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 find the best model"]); return; }
+      const px = xy && !parseXY(tx) ? undefined : (tx.match(/(?:예측|일\s*때)[^0-9-]*([-\d.,\s]*\d)/) || tx.match(/x\s*=\s*(-?\d+(?:\.\d+)?)\s*(?:일\s*때|에서)?\s*(?:을|를|의)?\s*(?:값\s*)?예측/i) || tx.match(/(?:predict(?:ion)?(?:\s+(?:at|for|when))?|when\s+x\s*(?:is|=)|at\s+x\s*=|for\s+x\s*=)\s*([-\d.,\s]*\d)/i) || [])[1];
+      const o = toolRegression(Object.assign({ model: model || "all", degree: detectDegree(wordNumbers(tx)), predict_x: px ? nums(px) : [] }, xy ? { x: xy.x, y: xy.y } : {}), cx);
+      if (xy) c.ctx.names = xy.names || null;
+      return say((xy && xy.names && !o.error ? r_("xyNames", xy.names.x, xy.names.y) + "\n\n" : "") + regSay(o));
     }
     if (nnData) return say(r_("nnGot"));
 
     /* --- 이해하지 못한 경우 · Fallback --- */
     if (files.length) return say(r_("fileNoIntent"));
-    if (canWeb() && tx.length >= 2) return say(await webAnswer(searchQuery(tx), bot));
-    return say(`${r_("notUnderstood", useAI())}\n\n${r_("help")}`);
+    const loose = kbFind(raw);   // 질문 꼴이 아니어도 개념 이름이 보이면 설명
+    if (loose.length) return kbAnswer(loose, bot);
+    // 인터넷이 되면 검색하고, 안 되거나 실패하면 비슷한 명령을 추천합니다
+    if (canWeb() && navigator.onLine !== false && raw.trim().length >= 2) {
+      const w = await webAnswer(searchQuery(raw.trim()), bot, true);
+      if (w) return say(w);
+    }
+    say(r_("didYouMean", useAI()));
+    bot.addChips(suggestFor(raw));
   }
-  async function webAnswer(q, bot) {
+  async function webAnswer(q, bot, quiet) {
     bot.addToolChip("web_search");
     let r;
-    try { r = await webSearch(q); } catch (e) { return r_("webFail", e.message); }
+    try { r = await webSearch(q); } catch (e) { return quiet ? null : r_("webFail", e.message); }
     const shown = words(q).filter(w => !/^\d+$/.test(w)).join(" ") || q;
     bot.addCard({ type: "web", query: shown, provider: r.provider, sources: (r.sources || []).slice(0, 6) });
     if (!r.sources.length && !r.answer) return r_("webNone", shown);
@@ -2448,6 +3393,7 @@
   function regSay(o) {
     if (o.error) return o.error;
     let s = o.comparison ? r_("regAll", o) : r_("regOne", o);
+    if (o.curve_only) s = r_("regCurve") + "\n\n" + s;
     if (o.predictions) s += "\n\n" + o.predictions.map(p => r_("regPredLine", p)).join("\n");
     return s + "\n\n" + r_("regNext");
   }
@@ -2541,6 +3487,12 @@
   }
   function blockEl(b) {
     if (b.t === "card") return renderCard(b.v);
+    if (b.t === "chips") {
+      const d = document.createElement("div");
+      d.className = "sugg";
+      b.v.forEach(x => { const btn = document.createElement("button"); btn.type = "button"; btn.textContent = x; btn.addEventListener("click", () => send(x)); d.appendChild(btn); });
+      return d;
+    }
     if (b.t === "tool") { const s = document.createElement("div"); s.innerHTML = `<span class="tool-chip">⚙️ ${esc(t("tools")[b.v] || b.v)}</span>`; return s; }
     const d = document.createElement("div"); d.className = "md" + (b.err ? " err" : ""); d.innerHTML = md(b.v); return d;
   }
@@ -2593,6 +3545,7 @@
       addText(v, err) { const b = { t: "text", v: String(v), err: !!err }; put(b, blockEl(b)); },
       popText() { const i = msg.blocks.map(b => b.t).lastIndexOf("text"); if (i >= 0) { msg.blocks.splice(i, 1); const els = content.querySelectorAll(".md"); if (els.length) els[els.length - 1].remove(); } },
       addCard(spec) { const b = { t: "card", v: spec }; put(b, blockEl(b)); },
+      addChips(list) { if (list && list.length) { const b = { t: "chips", v: list }; put(b, blockEl(b)); } },
       addToolChip(name) { if (name === "remember" || name === "forget") return; const b = { t: "tool", v: name }; put(b, blockEl(b)); },
       confirm(html) {
         return new Promise(resolve => {
@@ -2641,7 +3594,11 @@
     const bot = startBot(c);
     scrollDown();
     try {
-      if (useAI()) {
+      const sc = !files.length && showcaseIntent(text);
+      const meta = !files.length && !sc && metaCommand(text);
+      if (meta) runMeta(meta, bot);
+      else if (sc) await runShowcase(c, sc, bot);
+      else if (useAI()) {
         try { await aiTurn(c, text, files, bot); }
         catch (e) {
           bot.addText(t("aiFallback", e.message), true);
@@ -2656,6 +3613,7 @@
     saveAll(); renderSidebar();
     busy = false; updateSend();
     $("#input").focus();
+    if (afterTurn) { const f = afterTurn; afterTurn = null; setTimeout(f, 700); }
   }
 
   /* =================================================================
