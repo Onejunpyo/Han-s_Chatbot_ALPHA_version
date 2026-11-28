@@ -72,7 +72,6 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 | 점 추가·빼기 | `점 (9, 80) 추가해줘`, `2번째 점 빼줘`, `마지막 점 빼줘`, `add point (5, 11)`, `remove the last point` |
 | 전체 바꾸기 | `y를 전부 2배로 해줘`, `y에 10을 더해줘`, `x를 전부 절반으로`, `y를 10% 늘려줘`, `double all y` |
 | 신경망 정답 바꾸기 | `(1, 1)의 정답을 1로 바꿔줘`, `XOR 표본에서 0 0의 정답을 1로 바꿔줘`, `입력 0.5 0.5 정답 1 추가해줘` |
-
 | 되돌리기 | `바꾼 거 되돌려줘`, `방금 거 취소해줘`(여러 번 하면 차례로 거슬러 올라감), `처음 데이터로 돌아가`, `원래 표본으로 되돌려줘`, `표본 초기화`, `undo`, `reset the sample` |
 | 지금 데이터 보기 | `지금 표본 뭐야?`, `적용된 표본 알려줘`, `내가 바꾼 데이터 보여줘`, `what is my current data?` |
 
@@ -160,7 +159,7 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 - 값이 아직 없는 용어(예: 신경망을 만들기 전의 `학습률이 뭐야?`)는 묻지 않고 바로 뜻을 설명합니다.
 - 분명한 말은 묻지 않습니다: `기울기의 뜻이 뭐야?`, `what is a sample?` → 뜻 / `지금 기울기 얼마야?`, `what is the slope?`, `기울기는?` → 지금 값.
 
-### 📖 내장 개념 사전 (78개, 한국어 · English)
+### 📖 내장 개념 사전 (79개, 한국어 · English)
 
 `○○이 뭐야?`, `○○ 설명해줘`, `explain ○○`처럼 물으면 인터넷 없이 설명하고, **직접 해 보기** 버튼과 **관련 개념** 버튼을 함께 보여 줍니다. 두 개념의 차이를 물으면 둘 다 설명합니다.
 
@@ -175,7 +174,7 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 | 활성화 함수 | 활성화 함수, 시그모이드, tanh, ReLU, 소프트맥스 |
 | 학습 원리 | 순전파, 역전파, 연쇄 법칙, 기울기(그래디언트), 경사하강법, 학습률, 에포크, 배치, 옵티마이저(Adam 등), 손실 함수, 교차 엔트로피, 국소 최솟값, 수렴과 발산, 기울기 소실 |
 | 학습 기법 | 정규화, 원-핫 인코딩, 드롭아웃, 조기 종료, 하이퍼파라미터, 레이블 |
-| 넓게 보기 | XOR, 논리 게이트(AND·OR), 분류와 회귀, 지도·비지도·강화학습, AI·머신러닝·딥러닝, CNN, RNN, 트랜스포머 |
+| 넓게 보기 | 표본(샘플), XOR, 논리 게이트(AND·OR), 분류와 회귀, 지도·비지도·강화학습, AI·머신러닝·딥러닝, CNN, RNN, 트랜스포머 |
 
 ---
 
@@ -278,17 +277,17 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 | 부분 | 하는 일 |
 |---|---|
 | **index.html** | 채팅 화면, 회귀·신경망 계산, 그래프, 파일 읽기, 대화 기록과 기억 저장, 한국어/English |
-| **worker.js** | OpenAI·Notion·GitHub와 대신 통신하는 작은 서버 |
+| **worker.js** | OpenAI·Notion·GitHub·인터넷 검색과 대신 통신하고, 하루 OpenAI 질문 수를 세는 작은 서버 |
 
 **왜 중계 서버가 필요합니까?**
 - API 키와 토큰을 `index.html`에 적으면 누구나 볼 수 있습니다. 중계 서버에 넣어 두면 밖으로 드러나지 않습니다.
-- Notion은 보안 정책상 웹 페이지에서 직접 접속하는 것을 막아 두었습니다.
+- Notion과 검색 사이트는 보안 정책상 웹 페이지에서 직접 접속하는 것을 막아 두었습니다.
 
 **두 가지 대화 방식이 있습니다.**
 
 | 방식 | 언제 | 특징 |
 |---|---|---|
-| ✦ **AI 모드** | 중계 서버에 OpenAI API 키가 있을 때 | 자유롭게 대화합니다. OpenAI 모델이 상황에 맞는 도구(회귀, 신경망, 파일, Notion, GitHub, 기억)를 스스로 골라 씁니다. |
+| ✦ **AI 모드** | 중계 서버에 OpenAI API 키가 있을 때 | 자유롭게 대화합니다. OpenAI 모델이 상황에 맞는 도구(회귀, 신경망, 파일, 인터넷 검색, Notion, GitHub, 기억)를 스스로 골라 씁니다. 모든 사용자를 합쳐 하루 100개 질문까지입니다. |
 | **기본 모드** | 중계 서버가 없거나 OpenAI가 응답하지 않을 때 | 비슷한 말, 오타, 개념 질문(내장 사전 78개)을 알아듣습니다. 회귀·신경망 계산은 인터넷 없이도 됩니다. |
 
 어느 모드든 **계산은 브라우저에서 직접** 합니다. AI가 숫자를 지어내지 않도록, 계산은 반드시 도구로 하게 되어 있습니다.
@@ -297,18 +296,18 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 
 ## 🚀 1단계 · 챗봇 화면 올리기 (이것만 해도 기본 모드로 동작합니다)
 
-1. GitHub에서 **새 저장소**를 만듭니다. (예: `data-helper`, Public)
+1. GitHub에서 **새 저장소**를 만듭니다. (예: `Han-s_Chatbot_ALPHA_version`, Public)
 2. `index.html`을 저장소 **맨 바깥(최상단)**에 올립니다.
 3. **Settings → Pages**에서 Branch를 `main`, 폴더를 `/ (root)`로 고르고 **Save**를 누릅니다.
-4. 1~2분 뒤 `https://아이디.github.io/data-helper/`로 접속합니다.
+4. 1~2분 뒤 `https://아이디.github.io/저장소이름/`로 접속합니다. (예: https://onejunpyo.github.io/Han-s_Chatbot_ALPHA_version/)
 
-이 상태에서도 회귀 분석, 신경망 학습, 파일 읽기, 기억 기능은 모두 동작합니다. AI 대화와 Notion·GitHub 연결을 쓰려면 아래 단계를 이어서 하십시오.
+이 상태에서도 회귀 분석, 신경망 학습, 파일 읽기, 기억 기능은 모두 동작합니다. AI 대화, 인터넷 전체 검색, Notion·GitHub 연결을 쓰려면 아래 단계를 이어서 하십시오.
 
 ---
 
 ## 🔑 2단계 · 열쇠 세 개 준비하기
 
-필요한 것만 준비하면 됩니다. 없는 기능은 꺼진 채로 나머지가 동작합니다.
+필요한 것만 준비하면 됩니다. 인터넷 검색만 쓸 때는 열쇠가 필요 없고, 없는 기능은 꺼진 채로 나머지가 동작합니다.
 
 ### ① OpenAI API 키 (AI 대화용)
 
@@ -330,7 +329,7 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 ### ③ GitHub 토큰 (GitHub 파일 읽고 쓰기용)
 
 1. GitHub 오른쪽 위 프로필 → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**
-2. **Repository access**에서 **Only select repositories**를 고르고 데이터를 둘 저장소(예: `2229455-`)를 선택합니다.
+2. **Repository access**에서 **Only select repositories**를 고르고 데이터를 둘 저장소(예: `Han-s_Chatbot_ALPHA_version`)를 선택합니다.
 3. **Permissions → Repository permissions → Contents**를 **Read and write**로 바꿉니다.
 4. **Generate token**을 누르고 토큰을 복사해 둡니다.
 
@@ -340,7 +339,7 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 
 1. https://dash.cloudflare.com 에 가입하고 로그인합니다.
 2. 왼쪽 메뉴의 **Workers & Pages**에서 **Create → Worker**를 누르고, 기본 예제(Hello World)를 고릅니다.
-3. 이름을 `data-helper`로 정하고 **Deploy**를 누릅니다.
+3. 이름을 정하고(예: `hanchatbot`) **Deploy**를 누릅니다.
 4. **Edit code**를 눌러 기존 코드를 모두 지우고 `worker.js` 내용을 붙여 넣은 뒤 **Deploy**를 누릅니다.
 5. Worker의 **Settings → Variables and Secrets**에서 아래 값을 추가합니다. 열쇠는 **Secret**, 나머지는 **Text**로 넣습니다.
 
@@ -350,7 +349,7 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 | `NOTION_TOKEN` | Secret | ②의 통합 시크릿 | |
 | `NOTION_PARENT_PAGE_ID` | Text | ②에서 연결한 페이지 주소 | `https://app.notion.com/p/3f5c...` |
 | `GITHUB_TOKEN` | Secret | ③의 토큰 | |
-| `GITHUB_REPO` | Text | `아이디/저장소이름` | `Onejunpyo/2229455-` |
+| `GITHUB_REPO` | Text | `아이디/저장소이름` | `Onejunpyo/Han-s_Chatbot_ALPHA_version` |
 | `ALLOWED_ORIGIN` | Text | 챗봇 사이트의 **도메인만** | `https://onejunpyo.github.io` |
 | `ACCESS_CODE` | Secret | 나만 아는 접근 코드 (권장) | `dh-2229` |
 | `OPENAI_MODEL` | Text | (선택) 기본값 `gpt-5.4-mini` | `gpt-6.1-terra` |
@@ -361,7 +360,7 @@ OpenAI를 연결하지 않아도, **위 표와 똑같이 말하지 않아도** �
 | `GITHUB_BRANCH` | Text | (선택) 기본값 `main` | |
 | `DAILY_LIMIT` | Text | (선택) 모든 사용자를 합친 하루 OpenAI 질문 한도. 기본값 `100` | `100` |
 
-6. 저장한 뒤 Worker 주소(예: `https://data-helper.아이디.workers.dev`) 뒤에 `/health`를 붙여 브라우저로 열어 봅니다. `"openai":true, "notion":true, "github":true`가 보이면 준비가 끝난 것입니다.
+6. 저장한 뒤 Worker 주소(예: `https://hanchatbot.2229455.workers.dev`) 뒤에 `/health`를 붙여 브라우저로 열어 봅니다. `"ok":true`, `"web":true`, `"usage":{…,"limit":100,…}`가 보이면 준비가 끝난 것입니다.
 
 ### 하루 OpenAI 사용 한도 (요금 보호)
 
@@ -396,7 +395,7 @@ const CONFIG = { WORKER_URL: "https://hanchatbot.2229455.workers.dev" };  // ←
 
 ## 📒 5단계 · Notion 페이지에 챗봇 넣기 (선택)
 
-Notion 페이지에서 `/embed`를 입력하고 챗봇 주소(`https://아이디.github.io/data-helper/`)를 붙여 넣으면, Notion 안에서 바로 챗봇을 쓸 수 있습니다.
+Notion 페이지에서 `/embed`를 입력하고 챗봇 주소(`https://onejunpyo.github.io/Han-s_Chatbot_ALPHA_version/`)를 붙여 넣으면, Notion 안에서 바로 챗봇을 쓸 수 있습니다.
 
 > Notion 안에서는 브라우저 정책 때문에 🎤 음성 입력이 막힐 수 있습니다. 목소리로 쓰려면 챗봇 주소를 직접 여십시오.
 
@@ -449,7 +448,7 @@ Notion 페이지에서 `/embed`를 입력하고 챗봇 주소(`https://아이디
 ## 📁 파일 구성
 
 ```
-data-helper (GitHub 저장소)
+Han-s_Chatbot_ALPHA_version (GitHub 저장소)
 ├── index.html   ← 챗봇 화면과 계산 엔진 (GitHub Pages)
 ├── worker.js    ← 중계 서버 코드 (Cloudflare Worker에 붙여 넣기)
 └── README.md    ← 이 설명서
@@ -460,7 +459,9 @@ data-helper (GitHub 저장소)
 - **화면·계산:** HTML, CSS, JavaScript
 - **회귀:** 최소제곱법, 정규방정식, 가우스 소거법, 로그 변환
 - **신경망:** 역전파, 경사하강법, Xavier 초기화, 정규화
-- **대화:** OpenAI Chat Completions API 도구 호출(Function calling), Web Speech API(음성 입력)
+- **말 알아듣기(기본 모드):** 비슷한 말 사전, 자모 단위 오타 비교(편집 거리), 내장 개념 사전 79개, 자주 묻는 질문 18가지, 표본 고치기·되돌리기, 애매한 질문 되묻기, 해요체 말투 변환
+- **대화(AI 모드):** OpenAI Chat Completions API 도구 호출(Function calling), Web Speech API(음성 입력)
+- **요금 보호:** Cloudflare Workers KV로 모든 사용자 합계 하루 100개 질문 제한, 서명한 질문 표(HMAC)
 - **파일 읽기:** pdf.js(PDF), mammoth.js(Word), SheetJS(엑셀) — 필요할 때만 불러옴
 - **파일 질문 답변:** BM25 문서 검색, 한국어 조사 제거와 두 글자 조각(bigram) 비교, 핵심 문장 추출
 - **인터넷 검색:** OpenAI Responses API 웹 검색(web_search), DuckDuckGo · Tavily · Brave 검색, 위키백과 API, 웹 페이지 본문 추출
