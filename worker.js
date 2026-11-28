@@ -21,13 +21,22 @@
  *   GITHUB_BRANCH          (Text, 선택) 기본값 main
  *   ALLOWED_ORIGIN         (Text)    챗봇 주소. 예: https://onejunpyo.github.io  (여러 개는 쉼표로 구분)
  *   ACCESS_CODE            (Secret, 권장) 챗봇 설정 창에 입력할 접근 코드
+ *   DAILY_LIMIT            (Text, 선택) 모든 사용자를 합친 하루 OpenAI 질문 한도. 기본값 100 (매일 UTC 자정 = 한국 시간 오전 9시에 초기화)
+ *                          질문 1개 = 1회: AI가 질문 하나에 계산 도구·웹 검색을 여러 번 써도 1회로 셉니다.
+ *
+ * 하루 요청 수를 세려면 KV 저장소를 하나 연결합니다 (무료).
+ *   Storage & Databases → KV → Create (예: hanchatbot-usage)
+ *   Worker → Settings → Bindings → Add → KV namespace, 변수 이름(Variable name)은 USAGE
+ *   KV를 연결하지 않으면 Worker가 켜져 있는 동안만 대략 셉니다 (재시작하면 0부터 다시 셈).
  */
 
 const DEFAULT_MODEL = "gpt-5.4-mini";
+const DEFAULT_DAILY_LIMIT = 100;
 
 const MSG = {
   ko: {
     badOrigin: "허용되지 않은 주소에서 온 요청입니다. Worker의 ALLOWED_ORIGIN 설정을 확인해 주십시오.",
+    dailyLimit: n => `오늘 OpenAI 질문 한도(모든 사용자 합계 ${n}회)를 다 썼어요. 한국 시간 오전 9시(UTC 자정)가 지나면 다시 쓸 수 있고, 그동안은 기본 모드로 답할게요.`,
     badCode: "접근 코드가 맞지 않습니다. 챗봇 설정 창에서 접근 코드를 확인해 주십시오.",
     postOnly: "POST 요청만 받습니다.", unknownPath: "알 수 없는 주소입니다.",
     noOpenAI: "OpenAI API 키(OPENAI_API_KEY)가 설정되지 않았습니다.", noMessages: "보낼 대화 내용이 없습니다.",
@@ -58,6 +67,7 @@ const MSG = {
     quota: "Your OpenAI account is out of credit. Check Billing at platform.openai.com.",
     badKey: "The OpenAI API key is invalid. Check the Worker's OPENAI_API_KEY.",
     badModel: m => `The OpenAI model '${m}' is not available. Check the Worker's OPENAI_MODEL value.`,
+    dailyLimit: n => `Today's OpenAI question limit (${n} for all users combined) has been used up. It resets at midnight UTC (9 a.m. Korea time); until then I'll answer in basic mode.`,
     openaiErr: m => `OpenAI error: ${m}`, wikiErr: st => `Could not reach Wikipedia (HTTP ${st}).`, allEngines: list => `All search engines failed. ${list.join(" / ")}`, webErr: (p, e) => `${p} search failed (${e}).`, ddgBlocked: "DuckDuckGo temporarily blocked automated searches. Try again later, or add a free TAVILY_API_KEY to the Worker for reliable search.", noQuery: "There is nothing to search for.", searchOff: "Internet search is turned off on the relay server (WEB_SEARCH=off).",
     noNotion: "The Notion token (NOTION_TOKEN) is not set.",
     notionNotFound: "The Notion page was not found. Make sure you added this integration under the page's ⋯ menu → Connections.",
@@ -90,7 +100,10 @@ export default {
       const codeOk = !env.ACCESS_CODE || request.headers.get("x-access-code") === env.ACCESS_CODE;
 
       if (url.pathname === "/" || url.pathname === "/health") {
+        const u = await usageGet(env);
         return json({
+          usage: { used: u.used, limit: u.limit, day: u.day, exact: u.exact },
+          limitReached: u.used >= u.limit,
           ok: true,
           authorized: codeOk,
           needsCode: !!env.ACCESS_CODE,
@@ -112,8 +125,18 @@ export default {
 
       const body = await request.json().catch(() => ({}));
       switch (url.pathname) {
-        case "/chat": return json(await openaiChat(env, body, m));
-        case "/search": return json(await webSearch(env, body, m));
+        case "/chat": case "/search": {
+          // 새 질문만 셉니다. 같은 질문 안의 후속 요청(도구 결과를 돌려주는 /chat, AI가 부른 /search)은
+          // 처음에 발급한 '질문 표'를 함께 보내므로 다시 세지 않습니다.
+          const ticket = request.headers.get("x-turn-ticket") || "";
+          const last = url.pathname === "/chat" && Array.isArray(body.messages) ? body.messages[body.messages.length - 1] : null;
+          const follow = (url.pathname === "/search" || (last && last.role === "tool")) && await ticketValid(env, ticket);
+          if (!follow) await usageCheck(env, m);
+          const out = url.pathname === "/chat" ? await openaiChat(env, body, m) : await webSearch(env, body, m);
+          if (follow) { const u = await usageGet(env); out.usage_today = { used: u.used, limit: u.limit, day: u.day, exact: u.exact }; out.turn_ticket = ticket; }
+          else { out.usage_today = await usageAdd(env); out.turn_ticket = await makeTicket(env, out.usage_today.day); }
+          return json(out);
+        }
         case "/wiki": return json(await wikiSearch(env, body, m));
         case "/web": return json(await webSearchFree(env, body, m));
         case "/notion/search": return json(await notionSearch(env, body, m));
@@ -126,10 +149,62 @@ export default {
         default: return json({ error: m.unknownPath }, 404);
       }
     } catch (e) {
-      return json({ error: e.message || String(e) }, e.status || 500);
+      return json(e.code ? { error: e.message || String(e), code: e.code, usage: e.usage } : { error: e.message || String(e) }, e.status || 500);
     }
   }
 };
+
+/* ---------------- 하루 OpenAI 요청 한도 (모든 사용자 합계) ---------------- */
+// UTC 기준 날짜: 매일 UTC 자정(한국 시간 오전 9시)에 0부터 다시 셉니다. KV 무료 한도가 초기화되는 시각과도 같습니다.
+const todayUTC = () => new Date().toISOString().slice(0, 10);
+function dailyLimit(env) {
+  const n = parseInt(env.DAILY_LIMIT, 10);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_DAILY_LIMIT;
+}
+let memUsage = { day: "", n: 0 };   // KV가 없을 때만 쓰는 임시 계산 (Worker가 다시 시작되면 사라짐)
+async function usageGet(env) {
+  const day = todayUTC(), limit = dailyLimit(env);
+  if (env.USAGE) {
+    const v = await env.USAGE.get("openai:" + day).catch(() => null);
+    return { day, used: parseInt(v || "0", 10) || 0, limit, exact: true };
+  }
+  if (memUsage.day !== day) memUsage = { day, n: 0 };
+  return { day, used: memUsage.n, limit, exact: false };
+}
+// OpenAI를 부르기 전에 확인: 한도를 넘었으면 부르지 않습니다.
+async function usageCheck(env, m) {
+  const u = await usageGet(env);
+  if (u.used >= u.limit) {
+    const e = new Error(m.dailyLimit(u.limit));
+    e.status = 429; e.code = "daily_limit"; e.usage = { used: u.used, limit: u.limit, day: u.day, exact: u.exact };
+    throw e;
+  }
+}
+// OpenAI가 답한 뒤에만 1을 더합니다 (실패한 요청은 세지 않음).
+async function usageAdd(env) {
+  const u = await usageGet(env), used = u.used + 1;
+  if (env.USAGE) {
+    // 같은 키는 1초에 한 번만 쓸 수 있어서, 아주 드물게 실패해도 답은 그대로 돌려줍니다.
+    await env.USAGE.put("openai:" + u.day, String(used), { expirationTtl: 3 * 24 * 3600 }).catch(() => {});
+  } else memUsage.n = used;
+  return { used, limit: u.limit, day: u.day, exact: u.exact };
+}
+
+// 질문 표: 서버만 아는 열쇠로 서명한 짧은 문자열 (3분 동안 유효, 오늘 날짜에만)
+async function hmacHex(env, text) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("dh-ticket:" + (env.ACCESS_CODE || env.OPENAI_API_KEY || "")), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text));
+  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+}
+async function makeTicket(env, day) {
+  const payload = `${day}.${Date.now() + 3 * 60 * 1000}.${Math.random().toString(36).slice(2, 10)}`;
+  return payload + "." + await hmacHex(env, payload);
+}
+async function ticketValid(env, t) {
+  const p = String(t || "").split(".");
+  if (p.length !== 4 || p[0] !== todayUTC() || !(+p[1] > Date.now())) return false;
+  return (await hmacHex(env, p.slice(0, 3).join("."))) === p[3];
+}
 
 /* ---------------- 공통 ---------------- */
 function fail(message, status = 400) {
@@ -149,7 +224,7 @@ function corsHeaders(env, origin) {
   return {
     "Access-Control-Allow-Origin": allow,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "content-type, x-access-code, x-lang",
+    "Access-Control-Allow-Headers": "content-type, x-access-code, x-lang, x-turn-ticket",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
   };
@@ -363,7 +438,7 @@ async function webSearch(env, body, m) {
   if (String(env.WEB_SEARCH || "").toLowerCase() === "off") fail(m.searchOff, 403);
   const query = String(body.query || "").trim().slice(0, 500);
   if (!query) fail(m.noQuery);
-  const lang = body.lang === "en" ? "English" : "Korean (polite ~입니다/~합니다 style)";
+  const lang = body.lang === "en" ? "English" : "Korean (friendly polite ~해요 style, 해요체)";
   const model = env.OPENAI_SEARCH_MODEL || env.OPENAI_MODEL || DEFAULT_MODEL;
   const base = (env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
   const r = await fetch(`${base}/responses`, {

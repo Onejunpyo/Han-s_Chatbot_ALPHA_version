@@ -432,7 +432,8 @@
       webDevOnline: "이 기기는 인터넷에 연결되어 있습니다", webDevOffline: "이 기기가 인터넷에 연결되어 있지 않다고 나옵니다",
       webAllFail: (errs, offline, hasWorker) => `${offline ? "이 기기가 인터넷에 연결되어 있지 않습니다. " : ""}검색 서버에 접속하지 못했습니다.\n\n${errs.map(e => "- " + e).join("\n")}\n\n**확인해 보십시오**\n- 와이파이나 인터넷 연결\n- 학교·회사 네트워크나 광고 차단 프로그램이 위키백과(wikipedia.org)를 막고 있지 않은지\n${hasWorker ? "- 중계 서버(worker.js)를 새 버전으로 바꿨는지 — 새 버전은 막힌 경우 중계 서버를 거쳐 검색합니다\n" : "- 중계 서버를 연결하면, 브라우저에서 막혀도 중계 서버를 거쳐 검색할 수 있습니다\n"}- **설정 및 기억 → 인터넷 검색 확인** 버튼으로 어느 단계가 막혔는지 볼 수 있습니다`,
       stNoParent: "(새 페이지를 만들 상위 페이지가 설정되지 않음)", stTesting: "확인 중…", stTestOk: "연결되었습니다.",
-      modeAI: "✦ AI 모드", modeBasic: "기본 모드",
+      modeAI: "✦ AI 모드", modeBasic: "기본 모드", modeLimit: "기본 모드 · 오늘 AI 한도 끝",
+      stUsage: (u, l) => `오늘 OpenAI 질문: ${u} / ${l}회 (모든 사용자 합계, 매일 오전 9시에 초기화)`, stUsageApprox: "KV 저장소가 연결되지 않아 대략적인 값이에요",
       pillTitle: (g, n, h) => `OpenAI ${g ? "연결됨" : "안 됨"} · Notion ${n ? "연결됨" : "안 됨"} · GitHub ${h ? "연결됨" : "안 됨"}`,
       cfDelete: x => `'${x}' 대화를 삭제할까요?`, cfClear: "모든 대화를 삭제할까요? 기억한 내용은 남습니다.", cfForget: "기억한 내용을 모두 지울까요?",
       delConv: "대화 삭제", copy: "복사", copied: "복사했습니다",
@@ -541,7 +542,8 @@
       webDevOnline: "This device is online", webDevOffline: "This device reports that it is offline",
       webAllFail: (errs, offline, hasWorker) => `${offline ? "This device is offline. " : ""}I couldn't reach the search servers.\n\n${errs.map(e => "- " + e).join("\n")}\n\n**Please check**\n- Your Wi-Fi or internet connection\n- Whether a school or company network or an ad blocker is blocking Wikipedia (wikipedia.org)\n${hasWorker ? "- That the relay server (worker.js) is the new version — it can search through the relay server when the browser is blocked\n" : "- Connecting a relay server lets me search through it even when the browser is blocked\n"}- Use **Settings & memory → Test internet search** to see which step is blocked`,
       stNoParent: "(no parent page set for new pages)", stTesting: "Checking…", stTestOk: "Connected.",
-      modeAI: "✦ AI mode", modeBasic: "Basic mode",
+      modeAI: "✦ AI mode", modeBasic: "Basic mode", modeLimit: "Basic mode · AI limit reached today",
+      stUsage: (u, l) => `OpenAI questions today: ${u} / ${l} (all users combined, resets daily at midnight UTC / 9 a.m. Korea time)`, stUsageApprox: "approximate: no KV store is connected",
       pillTitle: (g, n, h) => `OpenAI ${g ? "on" : "off"} · Notion ${n ? "on" : "off"} · GitHub ${h ? "on" : "off"}`,
       cfDelete: x => `Delete the chat "${x}"?`, cfClear: "Delete all chats? Your memory will be kept.", cfForget: "Forget everything I remember?",
       delConv: "Delete chat", copy: "Copy", copied: "Copied",
@@ -1272,6 +1274,8 @@
   /* =================================================================
      7. 중계 서버(Worker) 연결
      ================================================================= */
+  // 질문 표: 질문 하나 안의 후속 요청이 OpenAI 질문 횟수로 다시 세지지 않도록 함께 보냅니다
+  let turnTicket = null;
   async function api(path, body) {
     const base = workerUrl();
     if (!base) throw new Error(t("noWorkerUrl"));
@@ -1279,20 +1283,29 @@
     try {
       r = await fetch(base + path, {
         method: body ? "POST" : "GET",
-        headers: { "content-type": "application/json", "x-access-code": settings.code || "", "x-lang": settings.lang },
+        headers: Object.assign({ "content-type": "application/json", "x-access-code": settings.code || "", "x-lang": settings.lang }, turnTicket && (path === "/chat" || path === "/search") ? { "x-turn-ticket": turnTicket } : {}),
         body: body ? JSON.stringify(body) : undefined
       });
     } catch (e) { throw new Error(t("cantConnect")); }
     const j = await r.json().catch(() => ({ error: t("badResp", r.status) }));
-    if (!r.ok || j.error) { const e = new Error(j.error || `HTTP ${r.status}`); e.status = r.status; throw e; }
+    if (!r.ok || j.error) {
+      const e = new Error(j.error || `HTTP ${r.status}`); e.status = r.status; e.code = j.code;
+      if (j.code === "daily_limit" && health) { health.limitReached = true; if (j.usage) health.usage = j.usage; renderStatus(); }
+      throw e;
+    }
+    if (j.turn_ticket && aiTurnActive) turnTicket = j.turn_ticket;
+    if (j.usage_today && health) { health.usage = j.usage_today; health.limitReached = j.usage_today.used >= j.usage_today.limit; renderStatus(); }
     return j;
   }
+  // 오늘 한도를 다 썼다면 10분마다 다시 확인해서, 오전 9시(UTC 자정)가 지나면 AI 모드로 돌아갑니다
+  setInterval(() => { if (health && health.limitReached) checkHealth(); }, 10 * 60 * 1000);
   async function checkHealth() {
     if (!workerUrl()) { health = null; renderStatus(); return; }
     try { health = await api("/health"); } catch (e) { health = { error: e.message }; }
     renderStatus();
   }
-  const can = what => !!(health && !health.error && health.authorized && health[what]);
+  // 오늘 OpenAI 한도를 다 쓰면 AI 대화와 OpenAI 검색만 끄고, 나머지(무료 검색, Notion, GitHub)는 그대로 씁니다
+  const can = what => !!(health && !health.error && health.authorized && health[what] && !((what === "openai" || what === "search") && health.limitReached));
   const useAI = () => settings.mode !== "rule" && can("openai");
 
   /* =================================================================
@@ -1397,6 +1410,8 @@
       const cols = parseCsv(tableText);
       const names = cols ? Object.keys(cols) : [];
       if (names.length >= 2) f.dataset = { cols: names.slice(0, 2), x: cols[names[0]], y: cols[names[1]], all: names };
+      // 열을 골라 회귀·신경망을 만들 수 있도록 숫자 열 전체를 기억합니다 (열마다 2,000개까지)
+      if (names.length) f.columns = Object.fromEntries(names.map(nm => [nm, cols[nm].slice(0, 2000)]));
     }
     return f;
   }
@@ -1464,7 +1479,8 @@
       const slim = { name: f.name, kind: f.kind, size: f.size, pages: f.pages, length: f.length, scanned: f.scanned, truncated: f.truncated, text: f.text || "" };
       c.ctx.files = c.ctx.files.filter(x => x.name !== f.name);
       c.ctx.files.push(slim);
-      if (f.dataset) c.ctx.dataset = { x: f.dataset.x, y: f.dataset.y };
+      if (f.dataset) { c.ctx.dataset = { x: f.dataset.x, y: f.dataset.y }; c.ctx.names = { x: f.dataset.cols[0], y: f.dataset.cols[1] }; c.ctx.dataTs = Date.now(); }
+      if (f.columns) c.ctx.table = { name: f.name, cols: f.columns };
     });
     c.ctx.files = c.ctx.files.slice(-MAX_FILES);
   }
@@ -1828,7 +1844,7 @@
     const bestCurve = REG_ORDER.filter(k => k !== "linear" && !res[k].error && isFinite(res[k].adj)).sort((p, q) => res[q].adj - res[p].adj)[0];
     const sel = model === "all" ? (best || "linear") : model === "nonlinear" ? (bestCurve || best || "linear") : model;
     const predict = toNums(a.predict_x).filter(v => isFinite(v));
-    c.ctx.dataset = { x, y };
+    c.ctx.dataset = { x, y }; c.ctx.dataTs = Date.now();
     c.ctx.last = { kind: "reg", model: sel, degree };
     c.ctx.lastReg = { model: sel, degree };
     cx.bot.addCard({ type: "reg", x, y, sel, degree, showAll: model === "all" || model === "nonlinear", predict });
@@ -1857,7 +1873,7 @@
 
   function toolTrainNN(a, cx) {
     const c = cx.conv;
-    let inputs = a.inputs, outputs = a.outputs, preset = null, label = "";
+    let inputs = a.inputs, outputs = a.outputs, preset = null, label = a.label || "";
     if (a.preset && NN_PRESETS[a.preset] && !(Array.isArray(inputs) && inputs.length)) { preset = a.preset; ({ inputs, outputs } = NN_PRESETS[a.preset]); }
     if (!Array.isArray(inputs) || !inputs.length) {
       if (c.ctx.nnData) ({ inputs, outputs, preset = null, label = "" } = c.ctx.nnData);
@@ -1872,7 +1888,7 @@
     const slim = nnSlim(m);
     const predict = Array.isArray(a.predict_inputs) ? a.predict_inputs.filter(r => Array.isArray(r) && r.length === inputs[0].length).map(r => r.map(Number)) : [];
     const meta = { preset, label };
-    c.ctx.nn = slim; c.ctx.nnData = { inputs, outputs, preset, label }; c.ctx.last = { kind: "nn" };
+    c.ctx.nn = slim; c.ctx.nnData = { inputs, outputs, preset, label }; c.ctx.last = { kind: "nn" }; c.ctx.nnTs = Date.now();
     cx.bot.addCard({ type: "nn", model: slim, inputs, outputs, preset, label, predict });
     const ev = nnEvaluate(slim, inputs, outputs);
     c.ctx.report = nnReport(slim, inputs, outputs, dataLabel(meta), ev, predict);
@@ -2068,7 +2084,9 @@
     if (others.length) lines.push("\n[Recent other chats]\n" + others.map(x => `- ${new Date(x.updated).toLocaleDateString(loc())} '${x.title}'`).join("\n"));
     lines.push("\n[Data in this chat]");
     if (c.ctx.dataset) lines.push(`- Regression data (${c.ctx.dataset.x.length} points): x=[${c.ctx.dataset.x.slice(0, 60).join(", ")}], y=[${c.ctx.dataset.y.slice(0, 60).join(", ")}]`);
-    if (c.ctx.nnData) lines.push(`- Trained neural network: ${archText(c.ctx.nn)} (${dataLabel(c.ctx.nnData) || t("ownData", c.ctx.nnData.inputs.length)})`);
+    if (c.ctx.nnData) lines.push(`- Trained neural network: ${archText(c.ctx.nn)} (${dataLabel(c.ctx.nnData) || t("ownData", c.ctx.nnData.inputs.length)}); data: ${c.ctx.nnData.inputs.slice(0, 30).map((r, i) => `[${r.join(",")}]→${c.ctx.nnData.outputs[i].join(",")}`).join("; ")}`);
+    if (c.ctx.table) lines.push(`- Uploaded table ${c.ctx.table.name} numeric columns: ` + Object.entries(c.ctx.table.cols).map(([k, v]) => `${k}=[${v.slice(0, 40).join(", ")}${v.length > 40 ? ", …" : ""}]`).join("; "));
+    lines.push("- The user may ask to edit this data (change a value, add or remove a point, scale all x or y, change a neural-network target) or to pick table columns; apply the edit yourself and call fit_regression or train_neural_network with the full edited data.");
     if (c.ctx.files && c.ctx.files.length) lines.push("- Attached files: " + c.ctx.files.map(f => `${f.name} (${f.kind}${f.pages ? ", " + f.pages + " pages" : ""}${f.kind !== "image" ? ", " + f.text.length + " chars readable" : ""})`).join("; "));
     if (!c.ctx.dataset && !c.ctx.nnData && !(c.ctx.files && c.ctx.files.length)) lines.push("- (none yet)");
     if (c.ctx.report) lines.push("\n[Latest result report]\n" + c.ctx.report.slice(0, 3000));
@@ -2083,7 +2101,13 @@
     while (start < h.length && h[start].role !== "user") start++;
     return h.slice(start);
   }
+  let aiTurnActive = false;
   async function aiTurn(c, text, files, bot) {
+    aiTurnActive = true; turnTicket = null;
+    try { return await aiTurnInner(c, text, files, bot); }
+    finally { aiTurnActive = false; turnTicket = null; }
+  }
+  async function aiTurnInner(c, text, files, bot) {
     if (!Array.isArray(c.llm)) c.llm = [];
     const before = c.llm.length;
     let content = userContent(text, files);
@@ -2276,7 +2300,7 @@
       regPredLine: p => `- x = ${p.x}일 때 예측값 **${fmt(p.y, 6)}**`,
       regNext: "`x가 10일 때 예측해줘`, `2차 다항식으로 해줘`, `노션에 저장해줘`처럼 이어서 말씀하실 수 있습니다.",
       fileSum: fs => `파일 ${fs.length}개를 받았습니다.\n\n${fs.map(f => `- **${f.name}** — ${fileMeta(f)}`).join("\n")}`,
-      fileData: d => `숫자 열(${d.all.map(k => "`" + k + "`").join(", ")})을 찾았습니다. 첫 두 열(\`${d.cols[0]}\` → x, \`${d.cols[1]}\` → y, ${d.x.length}쌍)을 회귀 데이터로 준비했습니다. "가장 잘 맞는 모델 찾아줘"라고 말씀해 주십시오.`,
+      fileData: d => `숫자 열(${d.all.map(k => "`" + k + "`").join(", ")})을 찾았습니다. 첫 두 열(\`${d.cols[0]}\` → x, \`${d.cols[1]}\` → y, ${d.x.length}쌍)을 회귀 데이터로 준비했습니다.${d.all.length > 2 ? ` 다른 열을 쓰려면 \`${d.all[d.all.length - 1]}을 ${d.all[0]}로 예측해줘\`, \`입력은 ${d.all.slice(0, -1).join("와 ")}, 출력은 ${d.all[d.all.length - 1]}로 신경망 학습해줘\`처럼 말씀해 주세요.` : ` \`이 데이터로 신경망 학습해줘\`, \`선형, 비선형, 신경망 다 해줘\`도 됩니다.`} "가장 잘 맞는 모델 찾아줘"라고 말씀해 주십시오.`,
       fileOverview: (n, s) => `**${n}** 미리 보기입니다.` + (s.keywords.length ? `\n\n자주 나오는 단어: ${s.keywords.map(k => "`" + k + "`").join(", ")}` : "") + (s.summary.length ? `\n\n**핵심 문장**\n${s.summary.slice(0, 3).map(x => "- " + Q(plainMd(x))).join("\n")}` : ""),
       fileAsk: "이제 파일에 대해 물어보십시오. 예: `이 파일 요약해줘`, `결론이 뭐야?`, `○○은 어떻게 변해?`",
       fileAskTable: "이 표에 대해 물어보십시오. 예: `평균이 얼마야?`, `최댓값 알려줘`, `가장 잘 맞는 모델 찾아줘`",
@@ -2303,6 +2327,8 @@
 |---|---|
 | 예제 한 번에 보기 | \`예제 전부 보여줘\`, \`샘플 다 돌려줘\`, \`신경망 예제만 보여줘\` |
 | 예제 목록 보기 | \`어떤 예제 썼어?\`, \`예제 목록 알려줘\`, \`방금 무슨 데이터 썼어?\` |
+| 표본·데이터 고치기 | \`표본에서 y의 3번째 값을 10으로 바꿔줘\`, \`점 (9, 80) 추가해줘\`, \`2번째 점 빼줘\`, \`y를 전부 2배로\`, \`(1, 1)의 정답을 1로 바꿔줘\` |
+| 내 데이터로 만들기 | \`x: 1,2,3 y: 2,4,7 신경망 학습해줘\`, \`선형, 비선형, 신경망 다 해줘\`, (파일) \`저항을 속도로 예측해줘\`, \`입력은 속도와 흘수, 출력은 저항으로 신경망 학습해줘\` |
 | 회귀 모델 비교 | \`x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 가장 잘 맞는 모델 찾아줘\` |
 | 특정 모델 | \`선형회귀 해줘\`, \`3차 다항식으로 해줘\`, \`지수 회귀로 해줘\` |
 | 예측 | \`x가 10일 때 예측해줘\` |
@@ -2398,7 +2424,7 @@
       regPredLine: p => `- At x = ${p.x}, prediction **${fmt(p.y, 6)}**`,
       regNext: "You can follow up with `predict when x is 10`, `use a 2nd degree polynomial` or `save the result to notion`.",
       fileSum: fs => `Received ${fs.length} file(s).\n\n${fs.map(f => `- **${f.name}** — ${fileMeta(f)}`).join("\n")}`,
-      fileData: d => `Found numeric columns ${d.all.map(k => "`" + k + "`").join(", ")}. The first two (\`${d.cols[0]}\` → x, \`${d.cols[1]}\` → y, ${d.x.length} pairs) are ready as regression data. Try saying "find the best model".`,
+      fileData: d => `Found numeric columns ${d.all.map(k => "`" + k + "`").join(", ")}. The first two (\`${d.cols[0]}\` → x, \`${d.cols[1]}\` → y, ${d.x.length} pairs) are ready as regression data. Try "find the best model"${d.all.length > 2 ? `, or pick columns: \`predict ${d.all[d.all.length - 1]} from ${d.all[0]}\`, \`train a neural network with inputs ${d.all.slice(0, -1).join(" and ")} and output ${d.all[d.all.length - 1]}\`` : `, \`train a neural network on this data\` or \`do linear, nonlinear and neural network\``}.`,
       fileOverview: (n, s) => `Preview of **${n}**.` + (s.keywords.length ? `\n\nFrequent words: ${s.keywords.map(k => "`" + k + "`").join(", ")}` : "") + (s.summary.length ? `\n\n**Key sentences**\n${s.summary.slice(0, 3).map(x => "- " + plainMd(x)).join("\n")}` : ""),
       fileAsk: "Now ask me about the file, e.g. `summarize this file`, `what is the conclusion?`, `how does … change?`",
       fileAskTable: "Ask me about this table, e.g. `what is the average?`, `what is the maximum?`, `find the best model`",
@@ -2425,6 +2451,8 @@
 |---|---|
 | All samples at once | \`show me all the samples\`, \`run every demo\`, \`only the neural network samples\` |
 | List the samples | \`which samples do you use?\`, \`list the examples\`, \`what data did you use?\` |
+| Edit the sample or data | \`change the 3rd y to 10\`, \`add point (9, 80)\`, \`remove the last point\`, \`double all y\`, \`set the target of (1, 1) to 1\` |
+| Build from your data | \`x: 1,2,3 y: 2,4,7 train a neural network\`, \`do linear, nonlinear and neural network\`, (file) \`predict 저항 from 속도\` |
 | Compare regression models | \`x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 find the best model\` |
 | A specific model | \`do linear regression\`, \`use a 3rd degree polynomial\`, \`try exponential regression\` |
 | Predict | \`predict when x is 10\` |
@@ -3294,11 +3322,212 @@
   const startChips = () => (KO_() ? ["예제 전부 보여줘", "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 가장 잘 맞는 모델 찾아줘", "XOR 학습해줘", "선형회귀가 뭐야?"] : ["show me all the samples", "x: 1,2,3,4,5 y: 2.1,3.9,8.2,15.8,24.6 find the best model", "train XOR", "what is linear regression?"]);
 
   /* =================================================================
+     11-5. 내 데이터로 만들기 · 표본 고치기
+     ① 표본·현재 데이터 고치기: 값 바꾸기, 점 추가·빼기, 전체에 곱하기·더하기, 신경망 정답 바꾸기
+     ② 올린 표에서 열 고르기: "온도로 저항 예측", "입력은 속도와 흘수, 출력은 저항"
+     ③ 같은 데이터로 선형·비선형 회귀와 인공신경망을 한 번에
+     ================================================================= */
+  const NUMS_SRC = "-?\\d+(?:\\.\\d+)?";
+  const ORD_KO = { 첫: 1, 첫째: 1, 첫번째: 1, 한: 1, 두: 2, 둘째: 2, 세: 3, 셋째: 3, 네: 4, 넷째: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
+  const ORD_EN = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 };
+  const ORD_SRC = "(\\d+)\\s*(?:번째|번\\s*째|st|nd|rd|th)?|(첫째|첫|둘째|두|셋째|세|넷째|네|다섯|여섯|일곱|여덟|아홉|열)\\s*(?:번째|번\\s*째|째)?|(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)|(마지막|맨\\s*끝|끝|last|final)";
+  function ordIndex(m, base, n) {   // m: [전체, 숫자, 한국어, 영어, 마지막] 꼴의 일부
+    if (m[base]) return +m[base] - 1;
+    if (m[base + 1]) return ORD_KO[m[base + 1].replace(/\s/g, "")] - 1;
+    if (m[base + 2]) return ORD_EN[m[base + 2].toLowerCase()] - 1;
+    if (m[base + 3]) return n - 1;
+    return -1;
+  }
+  const EDIT_VERB = /절반|반으로|배로|\d\s*배|두\s*배|세\s*배|바꿔|바꾸|변경|수정|고쳐|고치|바뀌|추가|넣어|더\s*넣|붙여|빼|삭제|제거|지워|없애|더해|더하|곱해|곱하|나눠|나누|배로|배\s*해|늘려|줄여|올려|내려|change|set|replace|make|update|modify|add|append|insert|remove|delete|drop|exclude|double|triple|halve|multiply|divide|increase|decrease|scale|shift/i;
+  function editIntent(tx) {
+    return EDIT_VERB.test(tx) && /(^|[^a-z가-힣])[xy](\s*값|\s*좌표|\d|[^a-z]|$)|점|값|데이터|표본|예제|샘플|정답|출력|레이블|라벨|입력|point|value|data|sample|target|label|output|row/i.test(tx);
+  }
+
+  // ① 회귀 데이터 고치기
+  function regEdit(tx, base) {
+    const x = base.x.slice(), y = base.y.slice(), n = x.length, ops = [];
+    const N = NUMS_SRC, O = ORD_SRC;
+    const t = wordNumbers(tx).replace(/[“”"']/g, "");
+    let m;
+    const findX = v => x.findIndex(xi => Math.abs(xi - v) < 1e-9);
+    // (가) 값 하나 바꾸기
+    const setOne = (axis, i, v) => {
+      if (i < 0 || i >= x.length) return false;
+      const arr = axis === "x" ? x : y, old = arr[i];
+      arr[i] = v; ops.push({ k: "set", axis, i, old, v }); return true;
+    };
+    if ((m = t.match(new RegExp(`x\\s*=?\\s*(${N})\\s*(?:일\\s*때|일때|에서|인\\s*점|인|의|에|,)?\\s*(?:의\\s*)?y\\s*(?:값)?\\s*(?:을|를|은|는|이|가)?\\s*(${N})\\s*(?:으로|로|으로\\s*바꿔|로\\s*바꿔)`, "i")) || t.match(new RegExp(`(?:set|change|make)\\s+(?:the\\s+)?y\\s+(?:value\\s+)?(?:at|for|when)\\s+x\\s*=?\\s*(${N})\\s+(?:to|=|into)\\s*(${N})`, "i")))) {
+      const i = findX(+m[1]);
+      if (i >= 0) setOne("y", i, +m[2]);
+    }
+    if (!ops.length && (m = t.match(new RegExp(`([xy])\\s*(?:값|좌표)?\\s*(?:의|중|에서)?\\s*(?:${O})\\s*(?:값|점)?\\s*(?:을|를|은|는|이|가)?\\s*(${N})\\s*(?:으로|로)`, "i")))) {
+      setOne(m[1].toLowerCase(), ordIndex(m, 2, n), +m[6]);
+    }
+    if (!ops.length && (m = t.match(new RegExp(`(?:${O})\\s*(?:점의?|값의?|데이터의?)?\\s*([xy])\\s*(?:값|좌표)?\\s*(?:을|를|은|는|이|가)?\\s*(${N})\\s*(?:으로|로)`, "i")))) {
+      setOne(m[5].toLowerCase(), ordIndex(m, 1, n), +m[6]);
+    }
+    if (!ops.length && (m = t.match(new RegExp(`(?:change|set|make|replace)\\s+(?:the\\s+)?(?:${O})\\s+([xy])(?:\\s+value)?\\s+(?:to|=|into|with)\\s*(${N})`, "i")))) {
+      setOne(m[5].toLowerCase(), ordIndex(m, 1, n), +m[6]);
+    }
+    if (!ops.length && (m = t.match(new RegExp(`(?:change|set|make)\\s+([xy])\\s*(\\d+)\\s+(?:to|=|into)\\s*(${N})`, "i")) || t.match(new RegExp(`([xy])\\s*(\\d+)\\s*(?:을|를|은|는|이|가)?\\s*(${N})\\s*(?:으로|로)`, "i")))) {
+      setOne(m[1].toLowerCase(), +m[2] - 1, +m[3]);
+    }
+    // (나) 점 바꾸기: "3번째 점을 (3, 10)으로"
+    if (!ops.length && (m = t.match(new RegExp(`(?:${O})\\s*(?:점|데이터|값)\\s*(?:을|를)?\\s*\\(?\\s*(${N})\\s*[,，]\\s*(${N})\\s*\\)?\\s*(?:으로|로)`, "i")))) {
+      const i = ordIndex(m, 1, n);
+      if (i >= 0 && i < n) { setOne("x", i, +m[5]); setOne("y", i, +m[6]); }
+    }
+    // (다) 점 추가
+    if (!ops.length && /추가|넣어|더\s*넣|붙여|add|append|insert/i.test(t)) {
+      const pts = [...t.matchAll(new RegExp(`\\(\\s*(${N})\\s*[,，]\\s*(${N})\\s*\\)`, "g"))].map(p => [+p[1], +p[2]]);
+      if (!pts.length && (m = t.match(new RegExp(`x\\s*(?:=|:|는|가|값)?\\s*(${N})[\\s,]*(?:이고|일\\s*때|and|,)?\\s*y\\s*(?:=|:|는|가|값)?\\s*(${N})`, "i")))) pts.push([+m[1], +m[2]]);
+      pts.forEach(([a, b]) => { x.push(a); y.push(b); ops.push({ k: "add", x: a, y: b }); });
+    }
+    // (라) 점 빼기
+    if (!ops.length && /빼|삭제|제거|지워|없애|remove|delete|drop|exclude|without/i.test(t)) {
+      const del = [];
+      if ((m = t.match(new RegExp(`x\\s*(?:=|가|는|값이?)?\\s*(${N})\\s*(?:인|일\\s*때의?|에서의?)?\\s*(?:점|값|데이터)?`, "i"))) && /x\s*(=|가|는|값)|x\s*\d/i.test(t)) { const i = findX(+m[1]); if (i >= 0) del.push(i); }
+      if (!del.length) for (const mm of t.matchAll(new RegExp(`(?:${O})\\s*(?:점|데이터|값|point|one|row)?`, "gi"))) { const i = ordIndex(mm, 1, n); if (i >= 0 && i < n && (mm[0].match(/번째|번\s*째|째|st|nd|rd|th|마지막|끝|last|final|first|second|third|fourth|fifth|첫/i))) del.push(i); }
+      [...new Set(del)].sort((a, b) => b - a).forEach(i => { ops.push({ k: "del", x: x[i], y: y[i] }); x.splice(i, 1); y.splice(i, 1); });
+    }
+    // (마) 전체 바꾸기: y를 2배로, y에 10을 더해, x를 전부 0.5배
+    if (!ops.length) {
+      const axisM = t.match(/(?:^|[^a-z])([xy])\s*(?:값|좌표)?\s*(?:을|를|에|에서|의|은|는|들|전부|모두|all)?/i) || t.match(/\b(?:all|every|each)\s+([xy])\b/i);
+      const axis = axisM ? axisM[1].toLowerCase() : null;
+      let f = null, label = "";
+      if (axis) {
+        if ((m = t.match(new RegExp(`(${N})\\s*배`))) || (m = t.match(new RegExp(`(?:곱해|곱하|times|multiply(?:\\s+(?:it|them|${axis}))?\\s+by)\\s*(${N})|(${N})\\s*(?:을|를)?\\s*곱`, "i")))) { const k = +(m[1] || m[2]); f = v => v * k; label = `× ${k}`; }
+        else if (/두\s*배|double/i.test(t)) { f = v => v * 2; label = "× 2"; }
+        else if (/세\s*배|triple/i.test(t)) { f = v => v * 3; label = "× 3"; }
+        else if (/절반|반으로|halve|half/i.test(t)) { f = v => v / 2; label = "÷ 2"; }
+        else if ((m = t.match(new RegExp(`(${N})\\s*%\\s*(늘려|올려|증가|increase|more|up)`, "i")))) { const k = 1 + m[1] / 100; f = v => v * k; label = `× ${round(k, 6)}`; }
+        else if ((m = t.match(new RegExp(`(${N})\\s*%\\s*(줄여|내려|감소|decrease|less|down)`, "i")))) { const k = 1 - m[1] / 100; f = v => v * k; label = `× ${round(k, 6)}`; }
+        else if ((m = t.match(new RegExp(`(${N})\\s*(?:으로|로)?\\s*나눠|divide(?:\\s+(?:it|them|${axis}))?\\s+by\\s*(${N})`, "i")))) { const k = +(m[1] || m[2]); if (k) { f = v => v / k; label = `÷ ${k}`; } }
+        else if ((m = t.match(new RegExp(`(${N})\\s*(?:을|를|만큼)?\\s*(?:더해|더하|늘려|올려)|add\\s*(${N})\\s*to|increase\\s+(?:it|them|${axis})?\\s*by\\s*(${N})`, "i")))) { const k = +(m[1] || m[2] || m[3]); f = v => v + k; label = `+ ${k}`; }
+        else if ((m = t.match(new RegExp(`(${N})\\s*(?:을|를|만큼)?\\s*(?:빼|줄여|내려)|subtract\\s*(${N})|decrease\\s+(?:it|them|${axis})?\\s*by\\s*(${N})`, "i")))) { const k = +(m[1] || m[2] || m[3]); f = v => v - k; label = `− ${k}`; }
+      }
+      if (f && EDIT_VERB.test(t)) {
+        const arr = axis === "x" ? x : y;
+        for (let i = 0; i < arr.length; i++) arr[i] = round(f(arr[i]), 10);
+        ops.push({ k: "all", axis, label });
+      }
+    }
+    return ops.length ? { x, y, ops } : null;
+  }
+
+  // ① 신경망 데이터 고치기: "(1, 1)의 정답을 1로", "입력 0.5 0.5 정답 1 추가"
+  function nnEdit(tx, base) {
+    const inputs = base.inputs.map(r => r.slice()), outputs = base.outputs.map(r => r.slice()), k = inputs[0].length, ops = [];
+    const t = wordNumbers(tx), N = NUMS_SRC;
+    const vec = s => nums(s);
+    const same = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
+    let m;
+    // 정답 바꾸기
+    m = t.match(new RegExp(`\\(?\\s*((?:${N}\\s*[,，\\s]\\s*){${k - 1}}${N})\\s*\\)?\\s*(?:의|일\\s*때|일때|에서|은|는|이|가|입력의?|→|->)?\\s*(?:정답|출력|답|레이블|라벨|target|output|label|answer)\\s*(?:을|를|은|는|이|가|값)?\\s*(?:=|:|to)?\\s*(${N})\\s*(?:으로|로|$|\\s)`, "i"))
+      || t.match(new RegExp(`(?:set|change|make)\\s+(?:the\\s+)?(?:target|output|label|answer)\\s+(?:of|for)\\s*\\(?\\s*((?:${N}\\s*[,，\\s]\\s*){${k - 1}}${N})\\s*\\)?\\s+(?:to|=)\\s*(${N})`, "i"));
+    if (m && !/추가|add|append|넣어/i.test(t)) {
+      const inp = vec(m[1]), i = inputs.findIndex(r => same(r, inp));
+      if (i >= 0) { ops.push({ k: "set", input: inp, old: outputs[i].slice(), v: [+m[2]] }); outputs[i] = [+m[2]]; }
+    }
+    // 데이터 추가
+    if (!ops.length && /추가|넣어|더\s*넣|붙여|add|append|insert/i.test(t)) {
+      const nd = parseNNData(t.replace(/추가.*$|add\s*/i, ""));
+      const one = t.match(new RegExp(`(?:입력|input)?\\s*\\(?\\s*((?:${N}\\s*[,，\\s]\\s*){${k - 1}}${N})\\s*\\)?\\s*(?:->|→|=>|,)?\\s*(?:정답|출력|target|output)\\s*(?:은|는|이|가|=|:)?\\s*(${N})`, "i"))
+        || t.match(new RegExp(`\\(?\\s*((?:${N}\\s*[,，\\s]\\s*){${k - 1}}${N})\\s*\\)?\\s*(?:->|→|=>)\\s*(${N})`));
+      const rows = nd ? nd.inputs.map((r, i) => [r, nd.outputs[i]]) : one ? [[vec(one[1]), [+one[2]]]] : [];
+      rows.filter(([r]) => r.length === k).forEach(([r, o]) => { inputs.push(r); outputs.push(o); ops.push({ k: "add", input: r, v: o }); });
+    }
+    // 데이터 빼기
+    if (!ops.length && /빼|삭제|제거|지워|없애|remove|delete|drop|exclude/i.test(t)) {
+      m = t.match(new RegExp(`\\(?\\s*((?:${N}\\s*[,，\\s]\\s*){${k - 1}}${N})\\s*\\)?`));
+      if (m) { const inp = vec(m[1]), i = inputs.findIndex(r => same(r, inp)); if (i >= 0) { ops.push({ k: "del", input: inp, v: outputs[i] }); inputs.splice(i, 1); outputs.splice(i, 1); } }
+    }
+    return ops.length && inputs.length >= 2 ? { inputs, outputs, ops } : null;
+  }
+  function describeOps(ops, ko) {
+    return ops.map(o => {
+      if (o.k === "set" && o.axis) return ko ? `- ${o.i + 1}번째 ${o.axis}: ${fmt(o.old)} → **${fmt(o.v)}**` : `- point ${o.i + 1}, ${o.axis}: ${fmt(o.old)} → **${fmt(o.v)}**`;
+      if (o.k === "set") return ko ? `- 입력 (${o.input.join(", ")})의 정답: ${o.old.join(", ")} → **${o.v.join(", ")}**` : `- target for (${o.input.join(", ")}): ${o.old.join(", ")} → **${o.v.join(", ")}**`;
+      if (o.k === "add" && o.input) return ko ? `- 추가: (${o.input.join(", ")}) → ${o.v.join(", ")}` : `- added: (${o.input.join(", ")}) → ${o.v.join(", ")}`;
+      if (o.k === "add") return ko ? `- 점 추가: (${fmt(o.x)}, ${fmt(o.y)})` : `- added point (${fmt(o.x)}, ${fmt(o.y)})`;
+      if (o.k === "del" && o.input) return ko ? `- 뺌: (${o.input.join(", ")}) → ${o.v.join(", ")}` : `- removed: (${o.input.join(", ")}) → ${o.v.join(", ")}`;
+      if (o.k === "del") return ko ? `- 점 뺌: (${fmt(o.x)}, ${fmt(o.y)})` : `- removed point (${fmt(o.x)}, ${fmt(o.y)})`;
+      if (o.k === "all") return ko ? `- ${o.axis} 전체 ${o.label}` : `- every ${o.axis} ${o.label}`;
+      return "";
+    }).join("\n");
+  }
+
+  // ② 올린 표에서 열 고르기
+  function colNamesIn(tx, cols) {
+    const names = Object.keys(cols || {});
+    const hits = [];
+    names.forEach(nm => {
+      const esc = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = /^[a-z0-9_ ]+$/i.test(nm) ? new RegExp(`(^|[^a-z0-9_])${esc}([^a-z0-9_]|$)`, "i") : new RegExp(esc, "i");
+      const mm = tx.match(re);
+      if (mm) hits.push({ nm, at: mm.index + (mm[1] ? mm[1].length : 0) });
+    });
+    return hits.sort((a, b) => a.at - b.at || b.nm.length - a.nm.length).filter((h, i, a) => !a.some((o, j) => j !== i && o.nm.length > h.nm.length && o.nm.includes(h.nm))).map(h => h.nm);
+  }
+  function colRoles(tx, cols) {
+    const hit = colNamesIn(tx, cols), names = Object.keys(cols || {});
+    if (!hit.length) return null;
+    const after = nm => { const i = tx.indexOf(nm); return i < 0 ? "" : tx.slice(i + nm.length, i + nm.length + 4); };
+    const before = nm => { const i = tx.indexOf(nm); return i < 0 ? "" : tx.slice(Math.max(0, i - 12), i); };
+    const isOut = nm => /^\s*(을|를)\s*(예측|맞|구|알)/.test(after(nm)) || /(y|출력|정답|목표|종속|타깃|target|output|predict)\s*(은|는|=|:|으로|로|is)?\s*$/i.test(before(nm)) || /^\s*(예측|을\s*예측|를\s*예측)/.test(after(nm));
+    const isIn = nm => /^\s*(으로|로|에\s*따라|에\s*따른|별|가\s*변할|이\s*변할)/.test(after(nm)) || /(x|입력|독립|input|from|using|by)\s*(은|는|=|:|으로|로|is)?\s*$/i.test(before(nm));
+    let outs = hit.filter(isOut);
+    const markedIn = hit.filter(h => !outs.includes(h) && isIn(h));
+    // "저항을 속도로": 로/으로가 붙은 쪽이 입력이면, 을/를이 붙은 쪽이 출력
+    if (!outs.length && markedIn.length) outs = hit.filter(h => !markedIn.includes(h) && /^\s*(을|를)/.test(after(h)));
+    if (!outs.length && hit.length >= 2) outs = [hit.filter(h => !markedIn.includes(h)).pop() || hit[hit.length - 1]];
+    if (!outs.length) outs = [hit[0]];
+    // 입력: 표시가 있는 열을 앞에, 나머지 언급된 열을 뒤에 (신경망은 모두 씀, 회귀는 첫 번째만)
+    let ins = [...markedIn, ...hit.filter(h => !outs.includes(h) && !markedIn.includes(h))];
+    if (!ins.length) ins = names.filter(n => !outs.includes(n)).slice(0, 1);
+    return ins.length && outs.length ? { ins, out: outs[0] } : null;
+  }
+
+  // ③ 같은 데이터로 세 가지 모두
+  const ALL3_RE = /(신경망|뉴럴|neural|\bnn\b).*(회귀|선형|regression|linear)|(회귀|선형|regression|linear).*(신경망|뉴럴|neural|\bnn\b)|세\s*가지\s*(다|모두|전부)?|셋\s*(다|모두)|three\s+(ways|methods|models)|all\s+three/i;
+  function all3Intent(tx) {
+    return ALL3_RE.test(tx) && /다|모두|전부|모든|세\s*가지|셋|비교|같이|함께|한\s*번에|all|both|three|compare|together/i.test(tx) && !/차이|뭐가\s*달|어떻게\s*달|뜻|의미|설명|vs|versus|difference|better|좋아\?|나아\?|which/i.test(tx);
+  }
+  function nnFromXY(d) { return { inputs: d.x.map(v => [v]), outputs: d.y.map(v => [v]), preset: null, label: "" }; }
+  async function runAll3(c, d, bot, names) {
+    const cx = { conv: c, bot }, ko = KO_(), say = s => bot.addText(s);
+    say(ko ? `같은 데이터(${d.x.length}개 점${names ? `, x = ${names.x}, y = ${names.y}` : ""})로 **선형 회귀 → 비선형 회귀 → 인공신경망**을 차례로 만들어 볼게요.` : `Building **linear regression → nonlinear regression → a neural network** on the same data (${d.x.length} points${names ? `, x = ${names.x}, y = ${names.y}` : ""}).`);
+    const lin = toolRegression({ model: "linear", x: d.x, y: d.y }, cx);
+    say(ko ? `### ① 선형 회귀\n\n식 \`${lin.equation}\`, R² ${fmt(lin.r2)}, RMSE ${fmt(lin.rmse)}` : `### ① Linear regression\n\n\`${lin.equation}\`, R² ${fmt(lin.r2)}, RMSE ${fmt(lin.rmse)}`);
+    const non = toolRegression({ model: "nonlinear", x: d.x, y: d.y, degree: 2 }, cx);
+    say(ko ? `### ② 비선형 회귀\n\n곡선 모델 중 가장 잘 맞는 **${non.selected_model}**: \`${non.equation}\`, R² ${fmt(non.r2)}, RMSE ${fmt(non.rmse)}` : `### ② Nonlinear regression\n\nBest curved model, **${non.selected_model}**: \`${non.equation}\`, R² ${fmt(non.r2)}, RMSE ${fmt(non.rmse)}`);
+    const reg = c.ctx.report;
+    say(r_("training")); await sleep(30);
+    const nn = toolTrainNN({ inputs: d.x.map(v => [v]), outputs: d.y.map(v => [v]), hidden_layers: 1, neurons: 8, epochs: 8000, label: names ? `${names.x} → ${names.y}` : "" }, cx);
+    bot.popText();
+    let nnR2 = NaN, nnRmse = NaN;
+    if (!nn.error) {
+      const m0 = c.ctx.nn, pred = d.x.map(v => nnPredict(m0, [v])[0]), mean = d.y.reduce((a, b) => a + b, 0) / d.y.length;
+      const sse = d.y.reduce((s, v, i) => s + (v - pred[i]) ** 2, 0), sst = d.y.reduce((s, v) => s + (v - mean) ** 2, 0);
+      nnR2 = sst > 0 ? 1 - sse / sst : NaN; nnRmse = Math.sqrt(sse / d.y.length);
+    }
+    say(nn.error ? r_("nnFail", nn.error) : ko ? `### ③ 인공신경망\n\n구조 ${nn.architecture}, R² ${fmt(nnR2)}, RMSE ${fmt(nnRmse)}` : `### ③ Neural network\n\n${nn.architecture}, R² ${fmt(nnR2)}, RMSE ${fmt(nnRmse)}`);
+    const rows = [[ko ? "선형 회귀" : "Linear regression", lin.r2, lin.rmse, ko ? "식 하나, 해석 쉬움" : "one equation, easy to read"], [ko ? `비선형 회귀 (${non.selected_model})` : `Nonlinear (${non.selected_model})`, non.r2, non.rmse, ko ? "곡선 식, 해석 쉬움" : "curved equation, easy to read"], [ko ? "인공신경망" : "Neural network", nnR2, nnRmse, ko ? "식 없음, 데이터가 많을수록 유리" : "no equation, needs more data"]].filter(r => isFinite(r[1]));
+    const best = rows.slice().sort((a, b) => b[1] - a[1])[0];
+    const tbl = (ko ? "| 방법 | R² | RMSE | 특징 |\n|---|---|---|---|\n" : "| Method | R² | RMSE | Notes |\n|---|---|---|---|\n") + rows.map(r => `| ${r === best ? "**" + r[0] + "** 🥇" : r[0]} | ${fmt(r[1])} | ${fmt(r[2])} | ${r[3]} |`).join("\n");
+    const note = ko ? `\n\n이 데이터에서는 **${best[0]}**이(가) 가장 잘 맞았어요. 다만 점이 적을 때는 신경망이 점을 외워 버리기 쉬워서, 결과를 식으로 설명해야 한다면 회귀가 더 믿을 만해요.` : `\n\nOn this data, **${best[0]}** fits best. With few points a neural network can simply memorise them, so if you need an explainable equation, regression is more trustworthy.`;
+    say((ko ? "### 한눈에 비교\n\n" : "### Side by side\n\n") + tbl + note);
+    c.ctx.report = reg + "\n\n---\n\n" + c.ctx.report;
+    c.ctx.dataset = { x: d.x, y: d.y }; c.ctx.lastReg = { model: non.selected_model ? c.ctx.lastReg.model : "linear", degree: 2 };
+    bot.addChips(ko ? ["x가 10일 때 예측해줘", "신경망 뉴런 늘려줘", "노션에 저장해줘"] : ["predict when x is 10", "use more neurons", "save the result to notion"]);
+  }
+
+  /* =================================================================
      예제 한 번에 보기 · Every sample in one question
      ================================================================= */
   function showcaseIntent(raw) {
     const s = String(raw || "").trim();
-    if (!s || s.length > 90 || getXY(s) || parseNNData(s) || RANDOM_RE.test(s)) return null;
+    if (!s || s.length > 90 || getXY(s) || parseNNData(s) || RANDOM_RE.test(s) || editIntent(s)) return null;
     if (/명령|command|어떤\s*말|뭐라고|what\s+(should|can)\s+i\s+(say|ask|type)/i.test(s)) return null;   // 사용법 질문은 도움말로
     if (!/표본|샘플|예제|예시|데모|시연|보기\s*문제|견본|samples?|examples?|demos?|showcase/i.test(s)) return null;
     const all = /전부|전체|모두|모든|다\s*(보여|돌려|실행|해|알려|줘|나와|꺼내)|한\s*번에|한꺼번에|한방에|싹\s*다|몽땅|통째로|(사용|썼|쓴|써\s*온|나왔|나온|만든|만들었|했던|한)\S*\s*(예제|예시|표본|샘플)|지금까지|여태|그동안|이때까지|\ball\b|\bevery|at\s+once|in\s+one\s+go|so\s+far|(you'?ve|we'?ve|you|we)\s+(used|made|tried)|\bused\b/i.test(s);
@@ -3330,7 +3559,7 @@
   }
   function sampleListIntent(raw) {
     const s = String(raw || "").trim();
-    if (!s || s.length > 80 || getXY(s) || parseNNData(s)) return null;
+    if (!s || s.length > 80 || getXY(s) || parseNNData(s) || editIntent(s)) return null;
     if (!/표본|샘플|예제|예시|데모|시연|samples?|examples?|demos?/i.test(s)) return null;
     if (!/목록|리스트|종류|어떤|어떠한|무슨|무엇|뭐|뭘|뭔|몇\s*(가지|개)|이름|정리|썼|쓴|사용(했|한|된|하)|알려|\blist\b|which|what|names?|overview/i.test(s)) return null;
     if (/돌려|돌리|실행|학습\s*시|시연해|\brun\b|(다|전부|모두|한\s*번에|한꺼번에)\s*(보여|해|돌)|show\s+me\s+(all|every|one)|\bdemo\s+(it|them)\b/i.test(s) && !/목록|리스트|종류|이름|\blist\b|names?/i.test(s)) return null;
@@ -3451,7 +3680,51 @@
     /* --- 방금 결과에 대한 질문 · Questions about the last result --- */
     const rq = !files.length && resultQuestion(tx, c);
     if (rq && answerResult(rq, c, bot)) return;
+    /* --- 표본·데이터 고치기 · Edit the sample or current data --- */
+    if (!files.length && editIntent(tx) && !getXY(tx)) {
+      const ko = KO_(), sampleWord = /표본|예제|샘플|sample|example/i.test(tx) && !/지금|현재|방금|이\s*데이터|current|this\s+data/i.test(tx);
+      const presetM = (PRESET_TESTS.find(([, test]) => test(tx)) || [])[0];
+      const nnTarget = /정답|출력|레이블|라벨|target|label|output|답을|답은/i.test(tx) || (!!presetM && !/(^|[^a-z])[xy]([^a-z]|$)/i.test(tx));
+      if (nnTarget && (presetM || c.ctx.nnData)) {
+        const baseNN = presetM ? { inputs: NN_PRESETS[presetM].inputs, outputs: NN_PRESETS[presetM].outputs, label: presetLabel(presetM) } : c.ctx.nnData;
+        const ed = nnEdit(tx, baseNN);
+        if (ed) {
+          const label = (baseNN.label || (baseNN.preset ? presetLabel(baseNN.preset) : "")).replace(/\s*\((수정|edited)\)$/, "") + (ko ? " (수정)" : " (edited)");
+          say((ko ? "데이터를 이렇게 고쳤어요.\n\n" : "Here's what I changed.\n\n") + describeOps(ed.ops, ko));
+          say(r_("training")); await sleep(30);
+          const o = toolTrainNN({ inputs: ed.inputs, outputs: ed.outputs, label }, cx);
+          bot.popText();
+          if (o.error) return say(r_("nnFail", o.error));
+          say(r_("nnDone", o) + (o.correct < o.total ? "\n\n" + r_("nnNotAll") : ""));
+          bot.addChips(ko ? ["몇 개 맞췄어?", "방금 무슨 데이터 썼어?", "더 오래 학습해"] : ["how many did it get right?", "what data did you use?", "train longer"]);
+          return;
+        }
+      } else {
+        const base = sampleWord || !c.ctx.dataset ? (sampleWord ? SAMPLE_REG : null) : c.ctx.dataset;
+        if (!base) { say(ko ? "고칠 데이터가 아직 없어요. 먼저 데이터를 주시거나 `예제 전부 보여줘`로 표본을 불러 주세요." : "There's no data to edit yet. Give me some data first, or load the samples with `show me all the samples`."); bot.addChips(startChips()); return; }
+        const ed = regEdit(tx, base);
+        if (ed) {
+          if (ed.x.length < 2) return say(ko ? "점이 2개보다 적으면 회귀를 할 수 없어요." : "Regression needs at least 2 points.");
+          const L = c.ctx.lastReg || { model: "all", degree: 2 };
+          say((ko ? `${base === SAMPLE_REG ? "표본을" : "데이터를"} 이렇게 고쳤어요.\n\n` : `Here's what I changed in the ${base === SAMPLE_REG ? "sample" : "data"}.\n\n`) + describeOps(ed.ops, ko) + (ko ? `\n\n새 데이터 (${ed.x.length}개): x = ${ed.x.map(v => fmt(v)).join(", ")} / y = ${ed.y.map(v => fmt(v)).join(", ")}` : `\n\nNew data (${ed.x.length} points): x = ${ed.x.map(v => fmt(v)).join(", ")} / y = ${ed.y.map(v => fmt(v)).join(", ")}`));
+          return sayReg(toolRegression({ x: ed.x, y: ed.y, model: L.model || "all", degree: L.degree || 2 }, cx));
+        }
+      }
+    }
 
+    /* --- 올린 표에서 열을 골라 회귀 · Pick columns from an uploaded table --- */
+    if (c.ctx.table && !getXY(tx) && !/신경망|뉴럴|neural|\bnn\b/i.test(tx)) {
+      const roles = colRoles(tx, c.ctx.table.cols);
+      if (roles && /회귀|분석|모델|예측|맞춰|관계|추세|그래프|식|해\s*줘|해\s*봐|regress|fit|predict|model|relationship|trend|analy|plot/i.test(tx)) {
+        const T = c.ctx.table.cols, a = T[roles.ins[0]], b = T[roles.out], n0 = Math.min(a.length, b.length);
+        c.ctx.names = { x: roles.ins[0], y: roles.out };
+        const more = roles.ins.length > 1 ? (KO_() ? `\n\n(회귀는 입력을 하나만 써서 **${roles.ins[0]}**만 썼어요. 여러 열을 함께 쓰려면 \`입력은 ${roles.ins.join("와 ")}, 출력은 ${roles.out}로 신경망 학습해줘\`라고 해 보세요.)` : `\n\n(Regression uses one input, so only **${roles.ins[0]}** was used. For several columns, try \`train a neural network with inputs ${roles.ins.join(" and ")} and output ${roles.out}\`.)`) : "";
+        const o = toolRegression({ x: a.slice(0, n0), y: b.slice(0, n0), model: detectModel(tx) || "all", degree: detectDegree(wordNumbers(tx)) }, cx);
+        say(r_("xyNames", roles.ins[0], roles.out) + "\n\n" + regSay(o) + more);
+        if (!o.error) bot.addChips(regFollow(o).chips);
+        return;
+      }
+    }
     /* --- GitHub --- */
     const fileM = tx.match(/([\w\-./가-힣]+\.(?:csv|tsv|txt|md|json|html|js|py))/i);
     if (/깃허브|깃헙|github|저장소|\brepo(sitory)?\b/i.test(tx)) {
@@ -3530,10 +3803,32 @@
     /* --- 비슷한 말 · 오타를 챗봇이 아는 말로 바꾸기 / Synonyms and typos --- */
     tx = understand(tx);
 
+    /* --- 같은 데이터로 세 가지 모두 · Linear + nonlinear + neural network --- */
+    if (all3Intent(tx)) {
+      const xyM = getXY(tx), roles = c.ctx.table && colRoles(tx, c.ctx.table.cols);
+      const nnXY = c.ctx.nnData && c.ctx.nnData.inputs[0].length === 1 && c.ctx.nnData.outputs[0].length === 1 ? { x: c.ctx.nnData.inputs.map(r => r[0]), y: c.ctx.nnData.outputs.map(r => r[0]) } : null;
+      const d = xyM ? { x: xyM.x, y: xyM.y } : roles ? (() => { const T = c.ctx.table.cols, a = T[roles.ins[0]], b = T[roles.out], n0 = Math.min(a.length, b.length); return { x: a.slice(0, n0), y: b.slice(0, n0) }; })() : (c.ctx.dataset && !(nnXY && (c.ctx.nnTs || 0) > (c.ctx.dataTs || 0)) ? c.ctx.dataset : nnXY || c.ctx.dataset);
+      const nm = xyM ? xyM.names : roles ? { x: roles.ins[0], y: roles.out } : c.ctx.names;
+      if (!d) { say(r_("regAsk")); return; }
+      if (nm) c.ctx.names = nm;
+      return runAll3(c, d, bot, nm);
+    }
     /* --- 인공신경망 · Neural network --- */
     const preset = (PRESET_TESTS.find(([, test]) => test(tx)) || [])[0];
     const nnWanted = /신경망|뉴럴|퍼셉트론|딥\s*러닝|학습\s*(해|시켜)|학습\s*$|neural|perceptron|deep\s*learning|\btrain(ing)?\b|xor|배타적\s*논리합/i.test(tx) || /\bnetwork\b|\bneural\s*net|\bnn\b/i.test(tx) && !!preset || (!!preset && ACTION_RE.test(tx) && (preset !== "curve" || /신경망|뉴럴|neural|network|학습|train/i.test(tx)));
-    const nnData = parseNNData(tx);
+    let nnData = parseNNData(tx);
+    if (!nnData && !preset && (nnWanted || /신경망|neural/i.test(tx))) {
+      const xyM = getXY(tx), roles = c.ctx.table && colRoles(tx, c.ctx.table.cols);
+      const thisData = /(이|그|내|방금|올린|이번|위|입력한|가진|현재|지금)\s*(데이터|파일|표|자료|값|숫자)|(데이터|파일|표|자료|엑셀|csv)\s*(로|으로|를|을|에서|가지고)|this\s+data|the\s+data|my\s+data|this\s+file|the\s+file|uploaded|this\s+table/i.test(tx);
+      if (xyM) { nnData = nnFromXY(xyM); c.ctx.dataset = { x: xyM.x, y: xyM.y }; c.ctx.dataTs = Date.now(); if (xyM.names) c.ctx.names = xyM.names; }
+      else if (roles) { const T = c.ctx.table.cols, n0 = Math.min(...[...roles.ins, roles.out].map(k => T[k].length)); nnData = { inputs: Array.from({ length: n0 }, (_, i) => roles.ins.map(k => T[k][i])), outputs: Array.from({ length: n0 }, (_, i) => [T[roles.out][i]]), label: `${roles.ins.join(", ")} → ${roles.out}` }; }
+      else if (thisData && (c.ctx.table || c.ctx.dataset) && !(c.ctx.nnTs > (c.ctx.dataTs || 0) && !/파일|표|엑셀|csv|file|table/i.test(tx))) {
+        const T = c.ctx.table && c.ctx.table.cols, keys = T ? Object.keys(T) : [];
+        if (keys.length >= 3 && /파일|표|엑셀|csv|file|table/i.test(tx)) { const ins = keys.slice(0, -1), out = keys[keys.length - 1], n0 = Math.min(...keys.map(k => T[k].length)); nnData = { inputs: Array.from({ length: n0 }, (_, i) => ins.map(k => T[k][i])), outputs: Array.from({ length: n0 }, (_, i) => [T[out][i]]), label: `${ins.join(", ")} → ${out}` }; }
+        else if (c.ctx.dataset) nnData = Object.assign(nnFromXY(c.ctx.dataset), { label: c.ctx.names ? `${c.ctx.names.x} → ${c.ctx.names.y}` : "" });
+      }
+      if (nnData && nnData.inputs.length > 300) { nnData.inputs = nnData.inputs.slice(0, 300); nnData.outputs = nnData.outputs.slice(0, 300); }
+    }
     const nnParamAsk = NN_PARAM.test(tx) && /\d/.test(tx) && ACTION_RE.test(tx) && !getXY(tx);
     if (nnWanted || nnFollow || nnParamAsk || (nnData && /학습|신경망|train|neural/i.test(tx))) {
       const opt = {};
@@ -3554,6 +3849,7 @@
         Object.keys(prev).forEach(k => { if (opt[k] == null) opt[k] = prev[k]; });
       }
       const args = Object.assign(opt, nnData || (preset ? { preset } : {}));
+      if (nnData && nnData.label) args.label = nnData.label;
       if (!nnData && !preset && !c.ctx.nnData) { say(r_("nnAsk")); bot.addChips(settings.lang === "ko" ? ["XOR 학습해줘", "AND 학습해줘", "섭씨 화씨 신경망 학습해줘", "곡선 신경망 학습해줘"] : ["train XOR", "train AND", "train celsius to fahrenheit", "train the curve"]); return; }
       say(r_("training"));
       await sleep(30);
@@ -3792,7 +4088,7 @@
     const g = can("openai"), n = can("notion"), h = can("github");
     $("#dotG").classList.toggle("on", g); $("#dotN").classList.toggle("on", n); $("#dotH").classList.toggle("on", h);
     const pill = $("#modePill");
-    pill.textContent = useAI() ? t("modeAI") : t("modeBasic");
+    pill.textContent = useAI() ? t("modeAI") : health && health.limitReached && health.openai ? t("modeLimit") : t("modeBasic");
     pill.title = t("pillTitle", g, n, h);
     const st = $("#sStatus");
     if (!workerUrl()) { st.innerHTML = `<span>⚪</span><span class="note">${esc(t("stNoWorker"))}</span>`; return; }
@@ -3800,7 +4096,9 @@
     if (health.error) { st.innerHTML = `<span>⚠️</span><span class="err">${esc(health.error)}</span>`; return; }
     if (!health.authorized) { st.innerHTML = `<span>🔒</span><span class="err">${esc(t("stCodeBad"))}</span>`; return; }
     const row = (ok, label, extra) => `<span>${ok ? "✅" : "⚪"}</span><span>${label} ${esc(ok ? t("stOn") : t("stOff"))}${extra ? ` <span class="note">${esc(extra)}</span>` : ""}</span>`;
-    st.innerHTML = row(health.openai, "OpenAI", health.model) + row(health.notion, "Notion", health.notion && !health.notionParent ? t("stNoParent") : "") + row(health.github, "GitHub", health.repo)
+    const u = health.usage;
+    const usageRow = u && health.openai ? `<span>${health.limitReached ? "⛔" : "📊"}</span><span>${esc(t("stUsage", u.used, u.limit))}${u.exact ? "" : ` <span class="note">${esc(t("stUsageApprox"))}</span>`}</span>` : "";
+    st.innerHTML = row(health.openai, "OpenAI", health.model) + usageRow + row(health.notion, "Notion", health.notion && !health.notionParent ? t("stNoParent") : "") + row(health.github, "GitHub", health.repo)
       + `<span>${canWeb() ? "✅" : "⚪"}</span><span>${esc(t("stWeb"))}: ${esc(!canWeb() ? t("stOff") : can("search") ? t("provOpenAI") : can("web") ? t("provWeb", health.webProvider || "DuckDuckGo") : t("provWiki"))}</span>`;
   }
 
@@ -3882,7 +4180,8 @@
       else if (useAI()) {
         try { await aiTurn(c, text, files, bot); }
         catch (e) {
-          bot.addText(t("aiFallback", e.message), true);
+          if (e.code === "daily_limit") bot.addText(e.message);
+          else bot.addText(t("aiFallback", e.message), true);
           await ruleTurn(c, text, bot, files);
         }
       } else await ruleTurn(c, text, bot, files);
